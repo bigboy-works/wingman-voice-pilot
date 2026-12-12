@@ -26,6 +26,13 @@ from persistence import (
 )
 from profile_gate import render_profile_gate, route_after_profile_select
 from profiles import clear_profile_baseline, get_profile, touch_profile
+from mic_volume import (
+    annotate_mic,
+    apply_unready_mic_caution,
+    baseline_for_mic,
+    inherit_first_mic,
+    remember_mic_volume,
+)
 from record_controls import capture_audio_clip
 from state_classifier import (
     DESIGN_STATES,
@@ -248,20 +255,70 @@ def extract_and_optional_transcribe(
     return features, snippet, words
 
 
+def _session_mic(*, live: bool = False) -> tuple[str, str]:
+    if live:
+        meta = st.session_state.get("live_snapshot_meta") or {}
+        mic_id = str(meta.get("mic_id") or st.session_state.get("active_mic_id") or "")
+        label = str(
+            meta.get("mic_label")
+            or st.session_state.get("active_mic_label")
+            or "Unknown microphone"
+        )
+        return mic_id, label
+    return (
+        str(st.session_state.get("last_clip_mic_id") or ""),
+        str(st.session_state.get("last_clip_mic_label") or "Unknown microphone"),
+    )
+
+
+def _baseline_ready_for_mic(
+    mic_id: str,
+    mic_label: str,
+    *,
+    take_volume: float | None = None,
+) -> tuple[dict[str, Any], bool, str]:
+    baseline = st.session_state.baseline
+    inherited, changed = inherit_first_mic(baseline, mic_id, mic_label)
+    if changed:
+        st.session_state.baseline = inherited
+        save_baseline(
+            inherited,
+            meta={"source": "mic_volume_inherit", "mic_label": mic_label},
+        )
+        baseline = inherited
+    return baseline_for_mic(
+        baseline,
+        mic_id,
+        mic_label,
+        take_volume=take_volume,
+    )
+
+
 def process_live_snapshot(audio_bytes: bytes) -> dict[str, Any] | None:
     """Fast path while recording: features + classify, no Whisper / no history write."""
     if st.session_state.baseline is None:
         return None
     features = extract_features(audio_bytes, transcript=None)
+    mic_id, mic_label = _session_mic(live=True)
+    features["mic_id"] = mic_id
+    features["mic_label"] = mic_label
+    compare_base, mic_ready, mic_label = _baseline_ready_for_mic(
+        mic_id,
+        mic_label,
+        take_volume=float(features.get("volume") or 0.0),
+    )
     result = classify_state(
         features,
-        st.session_state.baseline,
+        compare_base,
         st.session_state.thresholds,
         scenario="live",
     )
+    if not mic_ready:
+        result = apply_unready_mic_caution(result, mic_label)
+    annotate_mic(result, label=mic_label, ready=mic_ready, mic_id=mic_id)
     series = extract_feature_timeseries(
         audio_bytes,
-        baseline=st.session_state.baseline,
+        baseline=compare_base,
     )
     stamp = datetime.now().strftime("%H:%M:%S")
     preview = {
@@ -285,16 +342,27 @@ def process_clip(
     calibrate: bool = False,
 ) -> dict[str, Any]:
     features, snippet, words = extract_and_optional_transcribe(audio_bytes)
+    mic_id, mic_label = _session_mic()
+    features["mic_id"] = mic_id
+    features["mic_label"] = mic_label
+    compare_base, mic_ready, mic_label = _baseline_ready_for_mic(
+        mic_id,
+        mic_label,
+        take_volume=float(features.get("volume") or 0.0),
+    )
     result = classify_state(
         features,
-        st.session_state.baseline,
+        compare_base,
         st.session_state.thresholds,
         transcript=snippet,
         scenario="enroll" if labeled else "test",
     )
+    if not mic_ready:
+        result = apply_unready_mic_caution(result, mic_label)
+    annotate_mic(result, label=mic_label, ready=mic_ready, mic_id=mic_id)
     series = extract_feature_timeseries(
         audio_bytes,
-        baseline=st.session_state.baseline,
+        baseline=compare_base,
     )
     stamp = datetime.now().strftime("%H:%M:%S")
     st.session_state.trace.append(
@@ -325,6 +393,9 @@ def process_clip(
         "scenario": result.get("scenario"),
         "held_for_confidence": result.get("held_for_confidence"),
         "scores": result.get("scores"),
+        "mic_label": mic_label,
+        "mic_id": mic_id,
+        "mic_ready": mic_ready,
     }
     if labeled:
         extra["intentional_label"] = True
@@ -345,14 +416,31 @@ def process_clip(
     )
 
     notes: list[str] = []
+    if (
+        labeled
+        and canonicalize_state(labeled) == "normal"
+        and st.session_state.baseline is not None
+    ):
+        learned = remember_mic_volume(st.session_state.baseline, features, mic_id, mic_label)
+        st.session_state.baseline = learned
+        save_baseline(
+            learned,
+            meta={
+                "source": "mic_volume_normal",
+                "mic_label": mic_label,
+                "session_id": st.session_state.session_id,
+            },
+        )
+        notes.append(f"learned volume baseline for {mic_label}")
     if calibrate and labeled and st.session_state.baseline is not None:
-        new_th, notes = nudge_thresholds_from_label(
+        new_th, nudge_notes = nudge_thresholds_from_label(
             st.session_state.thresholds,
             expected=labeled,
             predicted=result["state"],
             features=features,
-            baseline=st.session_state.baseline,
+            baseline=compare_base,
         )
+        notes.extend(nudge_notes)
         st.session_state.thresholds = new_th
         save_thresholds(new_th, bump=True)
         log_take(
@@ -413,6 +501,12 @@ def apply_take_correction(corrected_state: str) -> None:
 
     if corrected_state == "normal":
         blended = blend_baseline(st.session_state.baseline, features)
+        blended = remember_mic_volume(
+            blended,
+            features,
+            features.get("mic_id"),
+            features.get("mic_label"),
+        )
         st.session_state.baseline = blended
         save_baseline(
             blended,
@@ -420,10 +514,15 @@ def apply_take_correction(corrected_state: str) -> None:
                 "source": "take_correction_normal",
                 "prior_take_id": last["take_id"],
                 "session_id": st.session_state.session_id,
+                "mic_label": features.get("mic_label"),
             },
         )
         baseline_updated = True
         notes.append("blended corrected-normal take into personal baseline")
+        if features.get("mic_label"):
+            notes.append(
+                f"learned volume baseline for {features.get('mic_label')}"
+            )
         # Soften false-positive sensitivity when we thought it wasn't normal.
         if predicted and predicted != "normal":
             new_th, nudge_notes = nudge_thresholds_from_label(
@@ -431,7 +530,12 @@ def apply_take_correction(corrected_state: str) -> None:
                 expected="normal",
                 predicted=predicted,
                 features=features,
-                baseline=blended,
+                baseline=baseline_for_mic(
+                    blended,
+                    features.get("mic_id"),
+                    features.get("mic_label"),
+                    take_volume=float(features.get("volume") or 0.0),
+                )[0],
             )
             st.session_state.thresholds = new_th
             save_thresholds(new_th, bump=True)
@@ -442,7 +546,12 @@ def apply_take_correction(corrected_state: str) -> None:
             expected=corrected_state,
             predicted=predicted or "normal",
             features=features,
-            baseline=st.session_state.baseline,
+            baseline=baseline_for_mic(
+                st.session_state.baseline,
+                features.get("mic_id"),
+                features.get("mic_label"),
+                take_volume=float(features.get("volume") or 0.0),
+            )[0],
         )
         st.session_state.thresholds = new_th
         save_thresholds(new_th, bump=True)
@@ -589,6 +698,30 @@ def render_live_monitor_fragment() -> None:
     render_monitor(live_preview=st.session_state.get("live_preview"))
 
 
+def _render_new_mic_note() -> None:
+    """Ask for a normal sample when this microphone has no volume baseline yet."""
+    last = st.session_state.get("last_result") or {}
+    result = last.get("result") if isinstance(last, dict) else None
+    preview = st.session_state.get("live_preview") or {}
+    source = None
+    if isinstance(result, dict) and result.get("mic_ready") is False:
+        source = result
+    elif isinstance(preview, dict):
+        preview_result = preview.get("result")
+        if isinstance(preview_result, dict) and preview_result.get("mic_ready") is False:
+            source = preview_result
+    if not source:
+        return
+    label = source.get("mic_label") or "this microphone"
+    st.info(
+        f"{label} does not have a volume baseline yet. "
+        "Mean volume is held steady and confidence stays lower until a normal "
+        "take is recorded on it. Enroll a normal take, or mark a take as normal, "
+        "to learn this microphone.",
+        icon=":material/mic:",
+    )
+
+
 def _format_state_label(state: str) -> str:
     if str(state) == "open_ended":
         return "Open-ended"
@@ -692,6 +825,7 @@ def render_enroll_mode() -> None:
             f"Speak in a {state} voice — press Stop recording when finished"
         ),
     )
+    _render_new_mic_note()
     _consume_live_snapshot_if_pending()
 
     if data is not None:
@@ -743,6 +877,7 @@ def render_test_mode() -> None:
         start_label="Start recording",
         stop_hint="Speak your soundbite — press Stop recording when finished",
     )
+    _render_new_mic_note()
     _consume_live_snapshot_if_pending()
 
     if data is not None:

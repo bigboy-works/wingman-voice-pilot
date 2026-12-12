@@ -20,7 +20,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 6. After baseline: primary **Enroll | Test** control (not sidebar).  
 7. **Enroll** — tap one of the family pills (normal, happy, rushed, frustrated, nervous, open-ended, fatigued, sad) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary).  
 8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. **Correct this take** lives here and offers the same families.  
-9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz).  
+9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz). Mean volume is judged against the current microphone’s baseline. A new mic asks for a normal take before volume counts fully.  
 10. **Switch profile** from the sidebar when the next person sits down.  
 11. **Re-enroll** from **Settings → Re-enroll baseline** (clears this profile’s baseline and restarts the wizard).
 
@@ -68,6 +68,7 @@ Switching profile switches this folder context. No raw audio stored.
 | `admin_view.py` | Gated multi-profile insights |
 | `persistence.py` | Profile-scoped JSON logs |
 | `voice_features.py` / `state_classifier.py` / `whisper_transcribe.py` | Signal path |
+| `mic_volume.py` | Per-microphone volume baselines |
 
 ## Limitations
 

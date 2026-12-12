@@ -296,4 +296,7 @@ def blend_baseline(
         out[key] = round((1.0 - w) * old + w * new, 5)
     prior_n = float(baseline.get("sample_count") or 1.0)
     out["sample_count"] = prior_n + 1.0
+    # Per-microphone volume baselines travel with the person baseline.
+    if isinstance(baseline.get("mic_volumes"), dict):
+        out["mic_volumes"] = baseline["mic_volumes"]
     return out

@@ -178,6 +178,8 @@ export default function (component) {
       duration_s: samples.length / rate,
       preview_s: slice.length / rate,
       seq: state.liveSeq,
+      mic_id: state.micId || "",
+      mic_label: state.micLabel || "Unknown microphone",
     })
   }
 
@@ -292,6 +294,10 @@ export default function (component) {
           noiseSuppression: true,
         },
       })
+      const track = stream.getAudioTracks()[0]
+      const settings = track && track.getSettings ? track.getSettings() : {}
+      state.micLabel = (track && track.label) || "Unknown microphone"
+      state.micId = (settings && settings.deviceId) || ""
       const AudioCtx = window.AudioContext || window.webkitAudioContext
       const ctx = new AudioCtx({ sampleRate: sampleRate })
       const source = ctx.createMediaStreamSource(stream)
@@ -335,6 +341,8 @@ export default function (component) {
           wav_b64: wavB64,
           sample_rate: rate,
           duration_s: samples.length / rate,
+          mic_id: state.micId || "",
+          mic_label: state.micLabel || "Unknown microphone",
         })
       } else {
         err.textContent = "That take was too short — try again."
@@ -420,7 +428,11 @@ def _ingest_live_snapshot(key: str, result: Any) -> None:
         "preview_s": snap.get("preview_s"),
         "sample_rate": snap.get("sample_rate"),
         "seq": seq,
+        "mic_id": snap.get("mic_id") or "",
+        "mic_label": snap.get("mic_label") or "Unknown microphone",
     }
+    st.session_state.active_mic_id = snap.get("mic_id") or ""
+    st.session_state.active_mic_label = snap.get("mic_label") or "Unknown microphone"
     st.session_state.live_snapshot_pending = True
 
 
@@ -484,6 +496,12 @@ def capture_audio_clip(
     if st.session_state.get(_fp_key(key)) == fingerprint:
         return None
     st.session_state[_fp_key(key)] = fingerprint
+    st.session_state.last_clip_mic_id = str(clip.get("mic_id") or "")
+    st.session_state.last_clip_mic_label = str(
+        clip.get("mic_label") or "Unknown microphone"
+    )
+    st.session_state.active_mic_id = st.session_state.last_clip_mic_id
+    st.session_state.active_mic_label = st.session_state.last_clip_mic_label
 
     try:
         return base64.b64decode(wav_b64)

@@ -356,6 +356,20 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
                 border=True,
                 height="stretch",
             )
+            st.metric(
+                "Microphone",
+                str(result.get("mic_label") or "Unknown microphone"),
+                border=True,
+                height="stretch",
+            )
+        mic_ready = result.get("mic_ready")
+        if mic_ready is False:
+            st.caption(
+                "This microphone has no volume baseline yet, so mean volume is "
+                "held steady and confidence is lower."
+            )
+        elif mic_ready is True:
+            st.caption("Mean volume is compared with this microphone’s own baseline.")
         st.caption(
             "Warmer temperature means a less settled baseline, a live partial take, "
             "or a close call, so the model needs a clearer lead before it commits. "

@@ -26,6 +26,12 @@ from state_classifier import (
     default_thresholds,
     nudge_thresholds_from_label,
 )
+from mic_volume import (
+    annotate_mic,
+    apply_unready_mic_caution,
+    baseline_for_mic,
+    seed_mic_volumes,
+)
 from voice_features import average_features
 
 # ---------------------------------------------------------------------------
@@ -164,6 +170,7 @@ def finish_enrollment(
         )
 
     baseline = average_features(normals)
+    baseline = seed_mic_volumes(baseline, normals)
     th = deepcopy(thresholds or default_thresholds())
     notes: list[str] = [
         f"Baseline from {len(normals)} normal enrollment phrase(s)",
@@ -173,12 +180,27 @@ def finish_enrollment(
         # Predictions + feedback already captured during the wizard when possible.
         # Still nudge thresholds from the locked baseline at finish.
         expected = str(take["style"])
-        result = classify_state(
-            take["features"],
+        feats = take["features"]
+        compare_base, mic_ready, mic_label = baseline_for_mic(
             baseline,
+            feats.get("mic_id"),
+            feats.get("mic_label"),
+            take_volume=float(feats.get("volume") or 0.0),
+        )
+        result = classify_state(
+            feats,
+            compare_base,
             th,
             transcript=take.get("transcript_snippet"),
             scenario="enrollment",
+        )
+        if not mic_ready:
+            result = apply_unready_mic_caution(result, mic_label)
+        annotate_mic(
+            result,
+            label=mic_label,
+            ready=mic_ready,
+            mic_id=feats.get("mic_id"),
         )
         predicted = result["state"]
         th, nudge_notes = nudge_thresholds_from_label(
@@ -186,7 +208,7 @@ def finish_enrollment(
             expected=expected,
             predicted=predicted,
             features=take["features"],
-            baseline=baseline,
+            baseline=compare_base,
         )
         notes.extend(nudge_notes)
         # Telemetry row for the nudge event (links prior take_id when present).
@@ -380,6 +402,10 @@ def render_enrollment_wizard(
     if data is not None:
         with st.spinner("Capturing acoustic features…"):
             features, snippet, _words = extract_and_optional_transcribe(data)
+        features["mic_id"] = str(st.session_state.get("last_clip_mic_id") or "")
+        features["mic_label"] = str(
+            st.session_state.get("last_clip_mic_label") or "Unknown microphone"
+        )
 
         predicted = None
         deviations = None
@@ -389,12 +415,27 @@ def render_enrollment_wizard(
         # Only classify styled takes that were labeled up front.
         if style in FEEDBACK_STYLES and len(normals_so_far) >= MIN_NORMAL_FOR_BASELINE:
             provisional = average_features(normals_so_far)
+            provisional = seed_mic_volumes(provisional, normals_so_far)
+            compare_base, mic_ready, mic_label = baseline_for_mic(
+                provisional,
+                features.get("mic_id"),
+                features.get("mic_label"),
+                take_volume=float(features.get("volume") or 0.0),
+            )
             result = classify_state(
                 features,
-                provisional,
+                compare_base,
                 st.session_state.thresholds,
                 transcript=snippet,
                 scenario="enrollment",
+            )
+            if not mic_ready:
+                result = apply_unready_mic_caution(result, mic_label)
+            annotate_mic(
+                result,
+                label=mic_label,
+                ready=mic_ready,
+                mic_id=features.get("mic_id"),
             )
             predicted = result["state"]
             deviations = result["deviations"]

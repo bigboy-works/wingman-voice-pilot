@@ -25,3 +25,4 @@
 - Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
 - Take correction: “That was normal” blends baseline; other states labeled-calibrate
 - Temperature by scenario (`test`, `live`, `enroll`, `enrollment`) cools as baseline sample count grows. Warmer decisions need a clearer lead. The monitor panel **What the model is doing** shows temperature, confidence, scores, shares, and cues.
+- Mean volume is compared with the active microphone’s own baseline. The browser track label and device id identify the mic. Pitch and rate stay on the person’s baseline. Spike and fluctuation stay within-take measures. A microphone with no volume baseline yet holds mean volume steady, lowers confidence, and asks for a normal take. The debug panel shows the microphone name.
