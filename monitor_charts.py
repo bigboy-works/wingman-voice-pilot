@@ -530,7 +530,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
     if not has_detail and not recording:
         return
 
-    details = st.expander("Details", expanded=False, on_change="rerun")
+    details = st.expander("Details", expanded=True, on_change="rerun")
     if not details.open:
         return
     with details:
