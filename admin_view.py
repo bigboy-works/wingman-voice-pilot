@@ -10,17 +10,27 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import pandas as pd
 import streamlit as st
 
+from accounts import (
+    create_login_link,
+    link_created_recently,
+    list_accounts,
+    list_login_links,
+    profile_id_for_email,
+    valid_email,
+)
+from mailer import mail_configured, send_magic_link
+from profiles import create_profile, delete_profile, get_profile, list_profiles
 from persistence import (
     compute_admin_aggregates,
     load_all_profiles_history,
     load_thresholds,
     set_profile_context,
 )
-from profiles import list_profiles
 from state_classifier import (
     DEFAULT_THRESHOLDS,
     FAMILY_RULES,
@@ -60,7 +70,7 @@ def render_admin_gate_controls() -> None:
     if not admin_box.open and not unlocked:
         return
     with admin_box:
-        st.caption("Admin (local)")
+        st.caption("Admin")
         if unlocked:
             st.badge(
                 "Admin unlocked",
@@ -80,7 +90,7 @@ def render_admin_gate_controls() -> None:
             pwd = st.text_input(
                 "Admin password",
                 type="password",
-                help="Local gate only. Default: wingman. Or open with ?admin=1",
+                help="Default: wingman. Or open with ?admin=1",
             )
             submitted = st.form_submit_button("Unlock admin", width="stretch")
         if submitted:
@@ -134,15 +144,154 @@ def _take_rows(history: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _login_link_url(token: str) -> str:
+    base = ""
+    try:
+        base = str(st.context.url or "")
+    except Exception:
+        base = ""
+    if base:
+        parts = urlsplit(base)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", f"login={token}", ""))
+    headers = {}
+    try:
+        headers = dict(st.context.headers or {})
+    except Exception:
+        headers = {}
+    host = headers.get("Host") or headers.get("host") or ""
+    if host:
+        proto = headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto") or "http"
+        return f"{proto}://{host}/?login={token}"
+    return f"?login={token}"
+
+
+@st.dialog("Delete profile")
+def _confirm_delete_profile(profile_id: str, name: str) -> None:
+    st.write(
+        f"Delete **{name}**? This removes the profile, its saved takes, "
+        "its account, and its sign-in links."
+    )
+    with st.container(horizontal=True):
+        if st.button("Delete profile", type="primary", icon=":material/delete:", key="confirm_delete_profile"):
+            try:
+                delete_profile(profile_id)
+            except ValueError as exc:
+                st.error(str(exc), icon=":material/error:")
+                return
+            if st.session_state.get("profile_id") == profile_id:
+                st.session_state.profile_id = None
+                st.session_state.profile_name = None
+                st.session_state.hydrated = False
+            st.session_state.profile_deleted = name
+            st.rerun()
+        if st.button("Cancel", key="cancel_delete_profile"):
+            st.rerun()
+
+
 def render_admin_view() -> None:
     """Full admin page body — only call when unlocked."""
     st.subheader("Admin insights", anchor=False)
     st.caption(
-        "Local telemetry across profiles under logs/profiles/. "
-        "Features and feedback only — no raw audio. Not production auth."
+        "Telemetry across profiles in the persistence store. "
+        "Features and feedback only — no raw audio."
     )
+    st.markdown("**Add a person**")
+    st.caption("Enter an email address. Wingman emails that person a sign-in link. Opening it signs them in, and the same link opens their profile again later.")
+    if mail_configured():
+        st.caption("Sign-in email is ready to send.")
+    else:
+        st.caption("Sign-in email is not configured yet. The link is shown here so it can still be copied.")
+    with st.form("create_login_link"):
+        friend_email = st.text_input("Email address", placeholder="e.g. alex@example.com", max_chars=120)
+        made = st.form_submit_button(
+            "Send magic link",
+            type="primary",
+            icon=":material/mail:",
+        )
+    if made:
+        try:
+            email = friend_email.strip().lower()
+            if not valid_email(email):
+                raise ValueError("Enter an email address.")
+            if link_created_recently(email):
+                raise ValueError("A sign-in link was just sent to that address. Wait a minute before sending another.")
+            existing = profile_id_for_email(email)
+            if existing and get_profile(existing):
+                profile_id = existing
+            else:
+                profile_id = str(create_profile(email)["id"])
+            token = create_login_link(email, profile_id, email=email)
+            link = _login_link_url(token)
+            public = os.environ.get("WINGMAN_PUBLIC_URL", "").strip().rstrip("/")
+            domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+            if public:
+                link = f"{public}/?login={token}"
+            elif domain:
+                link = f"https://{domain}/?login={token}"
+            st.session_state.latest_login_link = link
+            st.session_state.latest_login_email = email
+            if mail_configured():
+                try:
+                    send_magic_link(email, link)
+                    st.session_state.latest_login_sent = True
+                    st.session_state.latest_login_error = ""
+                except RuntimeError as exc:
+                    st.session_state.latest_login_sent = False
+                    st.session_state.latest_login_error = str(exc)
+            else:
+                st.session_state.latest_login_sent = False
+                st.session_state.latest_login_error = "Email sending is not configured."
+        except ValueError as exc:
+            st.error(str(exc), icon=":material/error:")
+    latest_link = st.session_state.get("latest_login_link")
+    if latest_link:
+        sent_to = st.session_state.get("latest_login_email") or "that address"
+        if st.session_state.get("latest_login_sent"):
+            st.success(f"Sent a sign-in link to {sent_to}.", icon=":material/mark_email_read:")
+        elif st.session_state.get("latest_login_error"):
+            st.warning(str(st.session_state.latest_login_error), icon=":material/warning:")
+        st.code(str(latest_link))
+        st.caption("This link is shown once. Opening it signs that person in.")
+    links = list_login_links()
+    if links:
+        st.dataframe(
+            links,
+            hide_index=True,
+            alt="People invited by email, and whether each sign-in link has been opened",
+        )
+
+    st.markdown("**Tester accounts**")
+    st.caption("Each account opens one profile. Passwords are stored only as hashes.")
+    accounts = list_accounts()
+    if accounts:
+        st.dataframe(
+            accounts,
+            hide_index=True,
+            alt="Tester account names, email addresses, and when each account was created",
+        )
+    else:
+        st.caption("No tester accounts yet. Friends create one on the login screen.")
 
     profiles = list_profiles()
+    st.markdown("**Delete a profile**")
+    st.caption("Deleting a profile removes its saved takes, account, and sign-in links.")
+    deleted_name = st.session_state.pop("profile_deleted", None)
+    if deleted_name:
+        st.success(f"Deleted {deleted_name}.", icon=":material/delete:")
+    if profiles:
+        delete_labels = {
+            f"{row['name']} ({row['id']})": row for row in profiles
+        }
+        delete_choice = st.selectbox(
+            "Profile to delete",
+            list(delete_labels),
+            key="delete_profile_choice",
+        )
+        if st.button("Delete profile", icon=":material/delete:", key="start_delete_profile"):
+            chosen = delete_labels[delete_choice]
+            _confirm_delete_profile(str(chosen["id"]), str(chosen["name"]))
+    else:
+        st.caption("No profiles to delete.")
     history = load_all_profiles_history()
 
     profile_options = ["All profiles"] + [

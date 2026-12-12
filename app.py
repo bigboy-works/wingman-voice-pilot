@@ -144,6 +144,7 @@ def init_state() -> None:
         "session_id": new_session_id(),
         "pending_feedback": [],
         "admin_unlocked": False,
+        "signed_in_name": None,
         "view": "tester",
         "hydrated": False,
         # Post-baseline primary mode: Enroll (label takes) vs Test (soundbite).
@@ -796,7 +797,15 @@ def start_re_enroll() -> None:
     st.session_state.view = "tester"
 
 
-def render_sidebar() -> None:
+def _set_work_mode(mode: str) -> None:
+    if mode != st.session_state.get("work_mode"):
+        st.session_state.live_preview = None
+        st.session_state.live_preview_source = None
+        st.session_state.is_recording = False
+    st.session_state.work_mode = mode
+
+
+def render_sidebar(*, record: str | None = None) -> None:
     with st.sidebar:
         name = st.session_state.get("profile_name") or "—"
         st.header(name)
@@ -806,24 +815,8 @@ def render_sidebar() -> None:
                 f"Phrase {min(idx + 1, phrase_count())} of {phrase_count()}"
             )
 
-        if st.session_state.phase != "enrollment":
-            mode = st.segmented_control(
-                "Mode",
-                options=["Enroll", "Test"],
-                default=st.session_state.get("work_mode") or "Test",
-                key="work_mode_control",
-                width="stretch",
-                help="Enroll teaches a labeled state. Test records a soundbite to score.",
-            )
-            if mode:
-                if mode != st.session_state.get("work_mode"):
-                    st.session_state.live_preview = None
-                    st.session_state.live_preview_source = None
-                    st.session_state.is_recording = False
-                st.session_state.work_mode = mode
-
-            active = st.session_state.get("work_mode") or "Test"
-            if active == "Enroll":
+        if record and st.session_state.phase != "enrollment" and st.session_state.baseline is not None:
+            if record == "Enroll":
                 state = st.session_state.get("enroll_state")
                 if state:
                     data = capture_audio_clip(
@@ -835,7 +828,7 @@ def render_sidebar() -> None:
                     )
                     if data is not None:
                         st.session_state.pending_enroll_clip = data
-            else:
+            elif record == "Test":
                 data = capture_audio_clip(
                     key="test_mode_mic",
                     start_label="Start recording",
@@ -846,12 +839,15 @@ def render_sidebar() -> None:
 
             render_take_history()
 
+        from store import hosted_mode
+
         if st.button(
-            "Switch profile",
-            icon=":material/group:",
+            "Sign out" if hosted_mode() else "Switch profile",
+            icon=":material/logout:" if hosted_mode() else ":material/group:",
             width="stretch",
         ):
             switch_profile()
+            st.session_state.signed_in_name = None
             st.rerun()
 
         settings = st.expander("Settings", on_change="rerun")
@@ -1130,13 +1126,182 @@ def render_test_mode() -> None:
     render_live_monitor_fragment()
 
 
-def render_live() -> None:
-    """Post-baseline shell: Enroll vs Test, chosen in the sidebar."""
-    active = st.session_state.get("work_mode") or "Test"
-    if active == "Enroll":
-        render_enroll_mode()
-    else:
-        render_test_mode()
+def _needs_baseline() -> bool:
+    return st.session_state.phase == "enrollment" or st.session_state.baseline is None
+
+
+def _show_admin() -> bool:
+    return bool(
+        st.session_state.get("admin_unlocked") and st.session_state.get("view") == "admin"
+    )
+
+
+def render_page_nav() -> None:
+    """Page links in the main column, so Get started, Enroll, and Test stay visible."""
+    links = (
+        ("get_started", "Get started", ":material/menu_book:"),
+        ("enroll", "Enroll", ":material/school:"),
+        ("test", "Test", ":material/graphic_eq:"),
+    )
+    row = st.container(horizontal=True)
+    with row:
+        for key, label, icon in links:
+            page = _PAGES.get(key)
+            if page is not None:
+                st.page_link(page, label=label, icon=icon)
+
+
+def render_get_started() -> None:
+    """Short tutorial for a friend who is testing this profile."""
+    st.title("Get started", anchor=False)
+    st.write(
+        "This app listens to a short recording and compares it with your own voice. "
+        "Use Get started, Enroll, and Test in this order."
+    )
+    st.markdown("**1. Record your baseline**")
+    st.write(
+        "The first time, read the short lines that appear below. "
+        "Speak in your everyday voice unless a line asks for a style. "
+        "Those takes become the baseline for this profile."
+    )
+    st.markdown("**2. Enroll a state**")
+    st.write(
+        "Open Enroll, tap a state, then record a take that sounds like that state. "
+        "The take is saved as the state you tapped."
+    )
+    st.markdown("**3. Test a sentence**")
+    st.write(
+        "Open Test and say a sentence the way you normally would. "
+        "Afterward, say whether the reading and the level were right. "
+        "That feedback adjusts later readings for you."
+    )
+    st.caption(
+        "Stay on the same microphone when you can. "
+        "A new microphone asks for one normal take before its volume counts fully."
+    )
+
+    if _needs_baseline():
+        st.info(
+            "Record the baseline lines below before you enroll or test.",
+            icon=":material/record_voice_over:",
+        )
+        render_enrollment_wizard(
+            extract_and_optional_transcribe=extract_and_optional_transcribe,
+        )
+        return
+
+    st.success("Your baseline is ready.", icon=":material/check_circle:")
+    links = st.container(horizontal=True)
+    with links:
+        if _PAGES.get("enroll") is not None:
+            st.page_link(_PAGES["enroll"], label="Go to enroll", icon=":material/school:")
+        if _PAGES.get("test") is not None:
+            st.page_link(_PAGES["test"], label="Go to test", icon=":material/graphic_eq:")
+
+
+def _baseline_gate(next_step: str) -> bool:
+    if not _needs_baseline():
+        return False
+    st.info(
+        f"Finish the baseline on Get started before you {next_step}.",
+        icon=":material/record_voice_over:",
+    )
+    if _PAGES.get("get_started") is not None:
+        st.page_link(
+            _PAGES["get_started"],
+            label="Go to get started",
+            icon=":material/menu_book:",
+        )
+    return True
+
+
+def get_started_page() -> None:
+    pending = st.session_state.pop("gate_page", None)
+    if pending == "Enroll" and _PAGES.get("enroll") is not None:
+        st.switch_page(_PAGES["enroll"])
+    if pending == "Test" and _PAGES.get("test") is not None:
+        st.switch_page(_PAGES["test"])
+    render_sidebar()
+    if _show_admin():
+        st.title("Wingman Voice Pilot", anchor=False)
+        render_admin_view()
+        return
+    render_page_nav()
+    render_get_started()
+    render_feedback_prompt()
+
+
+def enroll_page() -> None:
+    _set_work_mode("Enroll")
+    render_sidebar(record="Enroll")
+    if _show_admin():
+        st.title("Wingman Voice Pilot", anchor=False)
+        render_admin_view()
+        return
+    render_page_nav()
+    st.title("Enroll", anchor=False)
+    if _baseline_gate("enroll a state"):
+        return
+    render_enroll_mode()
+    render_feedback_prompt()
+
+
+def test_page() -> None:
+    _set_work_mode("Test")
+    render_sidebar(record="Test")
+    if _show_admin():
+        st.title("Wingman Voice Pilot", anchor=False)
+        render_admin_view()
+        return
+    render_page_nav()
+    st.title("Test", anchor=False)
+    if _baseline_gate("test a sentence"):
+        return
+    render_test_mode()
+    render_feedback_prompt()
+
+
+_PAGES: dict[str, Any] = {}
+
+
+def run_tester_navigation() -> None:
+    get_started = st.Page(
+        get_started_page,
+        title="Get started",
+        icon=":material/menu_book:",
+        url_path="get-started",
+        default=True,
+        help=(
+            "How to use this profile: record a baseline, enroll a state, "
+            "then test a sentence and say whether the reading was right."
+        ),
+    )
+    enroll = st.Page(
+        enroll_page,
+        title="Enroll",
+        icon=":material/school:",
+        url_path="enroll",
+        help=(
+            "Teach a state on purpose. Tap a state, then record a take that sounds like it."
+        ),
+    )
+    test = st.Page(
+        test_page,
+        title="Test",
+        icon=":material/graphic_eq:",
+        url_path="test",
+        help=(
+            "Record a sentence and see the reading. Say whether the state and the level were right."
+        ),
+    )
+    _PAGES["get_started"] = get_started
+    _PAGES["enroll"] = enroll
+    _PAGES["test"] = test
+    page = st.navigation(
+        [get_started, enroll, test],
+        position="top",
+    )
+    page.run()
 
 
 # --- App ---
@@ -1156,24 +1321,9 @@ if not st.session_state.get("profile_id"):
             )
             if view:
                 st.session_state.view = view
-    if st.session_state.get("admin_unlocked") and st.session_state.get("view") == "admin":
+    if _show_admin():
         render_admin_view()
     else:
         render_profile_gate()
 else:
-    render_sidebar()
-    if st.session_state.get("admin_unlocked") and st.session_state.get("view") == "admin":
-        st.title("Wingman Voice Pilot", anchor=False)
-        render_admin_view()
-    else:
-        st.title("Wingman Voice Pilot", anchor=False)
-
-        phase = st.session_state.phase
-        if phase == "enrollment":
-            render_enrollment_wizard(
-                extract_and_optional_transcribe=extract_and_optional_transcribe,
-            )
-        else:
-            render_live()
-
-        render_feedback_prompt()
+    run_tester_navigation()
