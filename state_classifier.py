@@ -732,6 +732,70 @@ def clear_intent_family(transcript: str | None) -> str | None:
     return None
 
 
+# Spoken words outweigh delivery. Acoustic scores are scaled down when words
+# clearly indicate a family, and that family is then given the heavier score.
+ACOUSTIC_WEIGHT_WHEN_WORDS = 0.35
+WORD_PRECEDENCE_BOOST = 4.0
+
+
+def indicated_word_family(transcript: str | None) -> str | None:
+    """
+    Family named by clear word indicators.
+
+    Explicit sad wording wins. Clear praise and complaint come next, then other
+    category phrases and tokens. A bare list of positive adjectives is not a
+    clear indicator, so delivery can still decide that case.
+    """
+    tokens = _token_list(transcript)
+    if not tokens:
+        return None
+    classified = classify_transcript_categories(transcript)
+    matches: dict[str, list[str]] = classified.get("matches") or {}
+    if matches.get("hurt_low"):
+        return "sad"
+
+    intent = clear_intent_family(transcript)
+    if intent:
+        return intent
+
+    if _positive_list_only(tokens):
+        return None
+
+    def _has_phrase_or_strong(name: str) -> bool:
+        hits = matches.get(name) or []
+        if not hits:
+            return False
+        spec = LEXICAL_CATEGORIES[name]
+        phrases = set(spec["phrases"])
+        strong = set(spec["strong"])
+        return any(hit in phrases or hit in strong for hit in hits) or bool(hits)
+
+    if matches.get("friction_complaint"):
+        return "frustrated"
+    positive_hits = matches.get("positive_reinforcing_upbeat") or []
+    if positive_hits and not _positive_list_only(tokens):
+        # Remaining positive hits that are not a bare list still count when
+        # they name the state. Other positive tokens stay non-decisive.
+        strong = set(LEXICAL_CATEGORIES["positive_reinforcing_upbeat"]["strong"])
+        if set(positive_hits) & strong:
+            return "happy"
+    if matches.get("urgency_directive"):
+        return "rushed"
+    if matches.get("low_energy_withdrawal"):
+        return "fatigued"
+    nervous_hits = matches.get("uneasy_hedge") or []
+    if nervous_hits:
+        strong = set(LEXICAL_CATEGORIES["uneasy_hedge"]["strong"])
+        if set(nervous_hits) & strong:
+            return "nervous"
+    open_hits = matches.get("open_exploration") or []
+    if open_hits:
+        return "open_ended"
+    if _has_phrase_or_strong("friction_complaint"):
+        return "frustrated"
+    return None
+
+
 def relative_distance_from_baseline(r: float, p: float, v: float) -> float:
     """Mean absolute fractional distance of rate, pitch, and volume from baseline."""
     return (abs(r) + abs(p) + abs(v)) / 3.0
@@ -1115,7 +1179,8 @@ def classify_state(
         and abs(fluc_delta) < 0.08
     )
     intent_family = clear_intent_family(transcript)
-    if near_quiet and not open_language and not intent_family:
+    word_family = indicated_word_family(transcript)
+    if near_quiet and not open_language and not intent_family and not word_family:
         samples, base_conf = baseline_maturity(baseline)
         temp = scenario_temperature(
             scenario, baseline, margin=1.0, agreement=True
@@ -1360,12 +1425,18 @@ def classify_state(
         "stab_delta": stab_delta,
         "fluc_delta": fluc_delta,
     }
+    if word_family:
+        for name in list(scores):
+            scores[name] = float(scores.get(name) or 0.0) * ACOUSTIC_WEIGHT_WHEN_WORDS
     apply_lexical_cues(
         scores,
         cues,
         transcript,
         lexical_acoustic,
     )
+    if word_family and word_family in scores:
+        scores[word_family] = float(scores.get(word_family) or 0.0) + WORD_PRECEDENCE_BOOST
+        cues.setdefault(word_family, []).append("words take precedence")
     indicators = collect_word_indicators(transcript, lexical_acoustic)
 
     ranked = sorted(
@@ -1461,13 +1532,15 @@ def classify_state(
                 matched = ["no clear low-arousal pattern"]
                 score = 0.0
 
-    if intent_family in ("happy", "frustrated") and not _hurt_wording(transcript):
-        if state != intent_family:
-            state = intent_family
+    if word_family and word_family in STATES:
+        if state != word_family:
+            state = word_family
             matched = [
-                c for c in cues[intent_family] if not c.startswith("suppressed")
-            ] or ["clear intent wording"]
-            score = float(scores.get(intent_family) or score)
+                c for c in cues[word_family] if not c.startswith("suppressed")
+            ] or ["words take precedence"]
+            score = float(scores.get(word_family) or score)
+        elif "words take precedence" not in matched:
+            matched = ["words take precedence", *matched]
 
     state = canonicalize_state(state)
     if state not in STATES:
@@ -1488,7 +1561,7 @@ def classify_state(
     probs = tempered_probabilities(scores, temp)
     held = False
     # Warm decisions need a clearer lead before leaving normal.
-    intent_holds = intent_family in ("happy", "frustrated") and state == intent_family
+    intent_holds = bool(word_family) and state == word_family
     if state != "normal" and temp >= TEMPERATURE_HOLD_FROM and not intent_holds:
         need_score = th["strong_score"] * (0.72 + 0.28 * temp)
         need_margin = 0.18 * temp

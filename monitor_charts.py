@@ -282,11 +282,6 @@ def render_aligned_take_monitor(
 ) -> None:
     """ECG + word strip sharing one 0…duration seconds domain."""
     if not series_points and not words:
-        st.info(
-            "Traces appear after each mic take. Speak, stop recording, and the "
-            "monitor updates along seconds into that take.",
-            icon=":material/ecg:",
-        )
         return
 
     span = max(
@@ -332,7 +327,7 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
     """Visual debug of temperature, confidence, and family scores."""
     if not result or result.get("temperature") is None:
         return
-    with st.expander("What the model is doing", expanded=True, on_change="rerun") as panel:
+    with st.expander("What the model is doing", expanded=False, on_change="rerun") as panel:
         if not panel.open:
             return
         held = bool(result.get("held_for_confidence"))
@@ -518,91 +513,108 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
     color = STATE_COLORS.get(display_state, "gray")
     icon = STATE_ICONS.get(display_state, ":material/monitor_heart:")
 
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.markdown("**Voice monitor**")
-        if enrolled_label:
-            st.badge(
-                f"Enrolled as: {enrolled_label.replace('_', ' ')}",
-                icon=icon,
-                color=color,
-            )
-            if model_state and model_state not in ("warming_up", enrolled_label):
-                guess_color = STATE_COLORS.get(model_state, "gray")
-                guess_icon = STATE_ICONS.get(model_state, ":material/psychology:")
-                st.badge(
-                    f"Model would have said: {model_state.replace('_', ' ')}",
-                    icon=guess_icon,
-                    color=guess_color,
-                )
-        else:
-            st.badge(display_state.replace("_", " "), icon=icon, color=color)
-        if recording:
-            st.badge("live", icon=":material/fiber_manual_record:", color="red")
-        if score is not None and not enrolled_label:
-            st.caption(f"Score {score} · " + ", ".join(cues))
-        elif enrolled_label and score is not None:
-            st.caption(
-                f"Model score {score} · " + (", ".join(cues) if cues else "no cues")
-            )
+    if recording:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.badge("Recording", icon=":material/fiber_manual_record:", color="red")
+            if display_state and display_state != "warming_up":
+                st.badge(display_state.replace("_", " "), icon=icon, color=color)
+    elif enrolled_label:
+        st.badge(
+            f"Enrolled as: {enrolled_label.replace('_', ' ')}",
+            icon=icon,
+            color=color,
+        )
 
-    show_dev = deviations if (st.session_state.baseline and deviations) else None
-    if show_dev:
-        with st.container(horizontal=True):
-            st.metric(
-                "Rate vs baseline",
-                f"{show_dev['rate_pct']:+.1f}%",
-                border=True,
-                height="stretch",
-            )
-            st.metric(
-                "Pitch vs baseline",
-                f"{show_dev['pitch_pct']:+.1f}%",
-                border=True,
-                height="stretch",
-            )
-            st.metric(
-                "Volume vs baseline",
-                f"{show_dev['volume_pct']:+.1f}%",
-                border=True,
-                height="stretch",
-            )
-
-    render_aligned_take_monitor(
-        series_points=series_points,
-        duration_s=duration_s,
-        words=words,
-        state=display_state,
-        phrase=phrase,
-    )
-
-    debug_result = None
-    if recording and preview:
-        debug_result = preview.get("result")
-    elif last:
-        debug_result = last.get("result")
-    render_decision_debug(debug_result if isinstance(debug_result, dict) else None)
-
-    # Secondary: compact history of prior takes (not on the shared seconds axis).
     history = list(st.session_state.get("trace") or [])
-    if len(history) > 1 and not recording:
-        hist = st.expander("Earlier takes (summary)", on_change="rerun")
-        if hist.open:
-            with hist:
-                rows = []
-                for i, point in enumerate(history[:-1], start=1):
-                    rows.append(
-                        {
-                            "take": i,
-                            "rate_%": point.get("rate_pct"),
-                            "pitch_%": point.get("pitch_pct"),
-                            "vol_%": point.get("volume_pct"),
-                            "state": point.get("state"),
-                            "words": point.get("transcript") or "",
-                        }
+    has_detail = bool(series_points or words or last or (len(history) > 1 and not recording))
+    if not has_detail and not recording:
+        return
+
+    details = st.expander("Details", expanded=False, on_change="rerun")
+    if not details.open:
+        return
+    with details:
+        with st.container(horizontal=True, vertical_alignment="center"):
+            st.markdown("**Voice monitor**")
+            if enrolled_label:
+                st.badge(
+                    f"Enrolled as: {enrolled_label.replace('_', ' ')}",
+                    icon=icon,
+                    color=color,
+                )
+                if model_state and model_state not in ("warming_up", enrolled_label):
+                    guess_color = STATE_COLORS.get(model_state, "gray")
+                    guess_icon = STATE_ICONS.get(model_state, ":material/psychology:")
+                    st.badge(
+                        f"Model would have said: {model_state.replace('_', ' ')}",
+                        icon=guess_icon,
+                        color=guess_color,
                     )
-                if rows:
-                    st.dataframe(
-                        pd.DataFrame(rows),
-                        hide_index=True,
-                        alt="Summary of earlier takes versus baseline",
-                    )
+            else:
+                st.badge(display_state.replace("_", " "), icon=icon, color=color)
+            if recording:
+                st.badge("live", icon=":material/fiber_manual_record:", color="red")
+            if score is not None and not enrolled_label:
+                st.caption(f"Score {score} · " + ", ".join(cues))
+            elif enrolled_label and score is not None:
+                st.caption(
+                    f"Model score {score} · " + (", ".join(cues) if cues else "no cues")
+                )
+
+        show_dev = deviations if (st.session_state.baseline and deviations) else None
+        if show_dev:
+            with st.container(horizontal=True):
+                st.metric(
+                    "Rate vs baseline",
+                    f"{show_dev['rate_pct']:+.1f}%",
+                    border=True,
+                    height="stretch",
+                )
+                st.metric(
+                    "Pitch vs baseline",
+                    f"{show_dev['pitch_pct']:+.1f}%",
+                    border=True,
+                    height="stretch",
+                )
+                st.metric(
+                    "Volume vs baseline",
+                    f"{show_dev['volume_pct']:+.1f}%",
+                    border=True,
+                    height="stretch",
+                )
+
+        render_aligned_take_monitor(
+            series_points=series_points,
+            duration_s=duration_s,
+            words=words,
+            state=display_state,
+            phrase=phrase,
+        )
+
+        debug_result = None
+        if recording and preview:
+            debug_result = preview.get("result")
+        elif last:
+            debug_result = last.get("result")
+        render_decision_debug(debug_result if isinstance(debug_result, dict) else None)
+
+        if len(history) > 1 and not recording:
+            st.markdown("**Earlier takes**")
+            rows = []
+            for i, point in enumerate(history[:-1], start=1):
+                rows.append(
+                    {
+                        "take": i,
+                        "rate_%": point.get("rate_pct"),
+                        "pitch_%": point.get("pitch_pct"),
+                        "vol_%": point.get("volume_pct"),
+                        "state": point.get("state"),
+                        "words": point.get("transcript") or "",
+                    }
+                )
+            if rows:
+                st.dataframe(
+                    pd.DataFrame(rows),
+                    hide_index=True,
+                    alt="Summary of earlier takes versus baseline",
+                )

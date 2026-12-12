@@ -319,6 +319,40 @@ def test_full_transcript_is_kept_past_the_old_snippet_cut() -> None:
     assert fullest_transcript(cut, words) == " ".join(long_text.split())
 
 
+def test_clear_word_indicators_outrank_disagreeing_delivery() -> None:
+    """Clear words win even when pitch, volume, and rate point elsewhere."""
+    from state_classifier import WORD_PRECEDENCE_BOOST, indicated_word_family
+
+    low = {
+        "rate": 100.0,
+        "pitch": 130.0,
+        "volume": 0.05,
+        "pitch_stability": 0.06,
+        "volume_spike": 1.05,
+        "volume_fluctuation": 0.15,
+    }
+    bright = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    assert indicated_word_family("I feel so sad and lonely") == "sad"
+    assert indicated_word_family("great wonderful awesome") is None
+    sad_on_bright = classify_state(bright, BASELINE, TH, transcript="I feel so sad and lonely")
+    assert sad_on_bright["state"] == "sad", sad_on_bright["state"]
+    tired_on_bright = classify_state(bright, BASELINE, TH, transcript="I am so tired and exhausted")
+    assert tired_on_bright["state"] == "fatigued", tired_on_bright["state"]
+    rushed_on_low = classify_state(low, BASELINE, TH, transcript="Hurry, I am late")
+    assert rushed_on_low["state"] == "rushed", rushed_on_low["state"]
+    happy_on_low = classify_state(low, BASELINE, TH, transcript="I am so happy today")
+    assert happy_on_low["state"] == "happy", happy_on_low["state"]
+    assert happy_on_low["scores"]["happy"] >= WORD_PRECEDENCE_BOOST
+    assert "words take precedence" in (happy_on_low.get("cues") or [])
+
+
 def test_low_mood_without_complaint_stays_sad() -> None:
     feats = {
         "rate": 100.0,
@@ -547,6 +581,7 @@ def main() -> None:
         test_clear_complaint_intent_generalizes_beyond_listed_phrases,
         test_request_like_is_not_treated_as_praise,
         test_full_transcript_is_kept_past_the_old_snippet_cut,
+        test_clear_word_indicators_outrank_disagreeing_delivery,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]

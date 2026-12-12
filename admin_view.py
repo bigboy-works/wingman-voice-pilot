@@ -56,35 +56,39 @@ def render_admin_gate_controls() -> None:
     unlocked = bool(st.session_state.get("admin_unlocked"))
 
     st.divider()
-    st.caption("Admin (local)")
-    if unlocked:
-        st.badge(
-            "Admin unlocked",
-            icon=":material/admin_panel_settings:",
-            color="orange",
-        )
-        if st.button("Lock admin", icon=":material/lock:", width="stretch"):
-            st.session_state.admin_unlocked = False
-            try:
-                del st.query_params["admin"]
-            except (KeyError, TypeError):
-                pass
-            st.rerun()
+    admin_box = st.expander("Admin", on_change="rerun")
+    if not admin_box.open and not unlocked:
         return
+    with admin_box:
+        st.caption("Admin (local)")
+        if unlocked:
+            st.badge(
+                "Admin unlocked",
+                icon=":material/admin_panel_settings:",
+                color="orange",
+            )
+            if st.button("Lock admin", icon=":material/lock:", width="stretch"):
+                st.session_state.admin_unlocked = False
+                try:
+                    del st.query_params["admin"]
+                except (KeyError, TypeError):
+                    pass
+                st.rerun()
+            return
 
-    with st.form("admin_unlock", border=False):
-        pwd = st.text_input(
-            "Admin password",
-            type="password",
-            help="Local gate only. Default: wingman. Or open with ?admin=1",
-        )
-        submitted = st.form_submit_button("Unlock admin", width="stretch")
-    if submitted:
-        if pwd == admin_password():
-            st.session_state.admin_unlocked = True
-            st.rerun()
-        else:
-            st.error("Wrong password.", icon=":material/error:")
+        with st.form("admin_unlock", border=False):
+            pwd = st.text_input(
+                "Admin password",
+                type="password",
+                help="Local gate only. Default: wingman. Or open with ?admin=1",
+            )
+            submitted = st.form_submit_button("Unlock admin", width="stretch")
+        if submitted:
+            if pwd == admin_password():
+                st.session_state.admin_unlocked = True
+                st.rerun()
+            else:
+                st.error("Wrong password.", icon=":material/error:")
 
 
 def _take_rows(history: list[dict[str, Any]]) -> pd.DataFrame:

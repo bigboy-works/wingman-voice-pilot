@@ -615,14 +615,6 @@ def render_sidebar() -> None:
     with st.sidebar:
         name = st.session_state.get("profile_name") or "—"
         st.header(name)
-        st.caption(f"Profile · {st.session_state.get('profile_id')}")
-        phase_labels = {
-            "enrollment": "First-run baseline",
-            "live": st.session_state.get("work_mode") or "Test",
-        }
-        st.caption(
-            f"Phase: {phase_labels.get(st.session_state.phase, st.session_state.phase)}"
-        )
         if st.session_state.phase == "enrollment":
             idx = st.session_state.enrollment.get("index", 0)
             st.caption(
@@ -640,6 +632,14 @@ def render_sidebar() -> None:
         settings = st.expander("Settings", on_change="rerun")
         if settings.open:
             with settings:
+                st.caption(f"Profile · {st.session_state.get('profile_id')}")
+                phase_labels = {
+                    "enrollment": "First-run baseline",
+                    "live": st.session_state.get("work_mode") or "Test",
+                }
+                st.caption(
+                    f"Phase: {phase_labels.get(st.session_state.phase, st.session_state.phase)}"
+                )
                 ok, backend = whisper_available()
                 st.session_state.transcribe_enabled = st.toggle(
                     "Transcribe with Whisper",
@@ -720,10 +720,7 @@ def _render_new_mic_note() -> None:
         return
     label = source.get("mic_label") or "this microphone"
     st.info(
-        f"{label} does not have a volume baseline yet. "
-        "Mean volume is held steady and confidence stays lower until a normal "
-        "take is recorded on it. Enroll a normal take, or mark a take as normal, "
-        "to learn this microphone.",
+        f"Record a normal take on {label} to finish its volume baseline.",
         icon=":material/mic:",
     )
 
@@ -806,11 +803,12 @@ div[class*="st-key-enroll_pill_"] button {
 def render_enroll_mode() -> None:
     """Calibrate by intentionally recording labeled states — not a blind test."""
     st.subheader("Enroll a state", anchor=False)
-    st.caption(
-        "Tap a state, then record a take that **sounds like it**. "
-        "This enrolls the take as that label for calibration — "
-        "not a blind model test. Pick one of the families."
-    )
+    with st.expander("About enroll", on_change="rerun") as about:
+        if about.open:
+            st.caption(
+                "Tap a state, then record a take that sounds like it. "
+                "This enrolls the take as that label."
+            )
 
     state = render_enroll_state_pills()
     if not state:
@@ -827,12 +825,10 @@ def render_enroll_mode() -> None:
     }
 
     st.markdown(f"# Speak: {_format_state_label(state)}")
-    st.badge("Enrolling this take", icon=":material/school:", color="orange")
-    with st.container(border=True):
-        st.markdown("**What this usually sounds like**")
-        st.write(notes["sounds_like"])
-        st.markdown("**What to aim for**")
-        st.write(notes["aim_for"])
+    with st.expander("How this state sounds", on_change="rerun") as how:
+        if how.open:
+            st.write(notes["sounds_like"])
+            st.write(notes["aim_for"])
 
     data = capture_audio_clip(
         key=f"enroll_mode_mic_{state}",
@@ -881,45 +877,36 @@ def render_enroll_mode() -> None:
 
 def render_test_mode() -> None:
     """Blind soundbite — see the model’s prediction. Correction lives here."""
-    st.subheader("Test the model", anchor=False)
-    st.caption(
-        "Record a short **soundbite** and see what the model hears — "
-        "prediction, % vs baseline, chart, and words. "
-        "This does **not** enroll a label. Use **Enroll** to teach a state."
-    )
-    st.badge("Soundbite test", icon=":material/science:", color="blue")
-
     data = capture_audio_clip(
         key="test_mode_mic",
         start_label="Start recording",
-        stop_hint="Speak your soundbite — press Stop recording when finished",
+        stop_hint="Speak, then press Stop recording",
     )
     _render_new_mic_note()
     _consume_live_snapshot_if_pending()
 
     if data is not None:
-        with st.spinner("Scoring soundbite…"):
+        with st.spinner("Scoring…"):
             process_clip(data, labeled=None, calibrate=False)
         st.rerun()
 
-    render_live_monitor_fragment()
-
     last = st.session_state.last_result
-    if last and last.get("result"):
+    if last and last.get("result") and not last.get("labeled"):
         predicted = canonicalize_state(str(last["result"].get("state", "?")))
-        st.markdown(f"### Model heard: {_format_state_label(str(predicted))}")
-    shown = _shown_transcript(last)
+        st.markdown(f"### Heard: {_format_state_label(str(predicted))}")
+    shown = _shown_transcript(last) if last and not last.get("labeled") else ""
     if shown:
-        st.caption(f"Words: “{shown}”")
+        st.caption(f"“{shown}”")
 
-    # Corrections belong on blind test takes — not on intentional enroll takes.
+    # Feedback comes first after a take, before charts and debug detail.
     if last and not last.get("labeled"):
         render_take_feedback_question(apply_correction=apply_take_correction)
+
+    render_live_monitor_fragment()
 
 
 def render_live() -> None:
     """Post-baseline shell: Enroll vs Test as equal primary modes."""
-    st.markdown("### What do you want to do?")
     mode = st.segmented_control(
         "Mode",
         options=["Enroll", "Test"],
@@ -970,9 +957,7 @@ else:
         st.title("Wingman Voice Pilot", anchor=False)
         render_admin_view()
     else:
-        name = st.session_state.get("profile_name") or "Tester"
         st.title("Wingman Voice Pilot", anchor=False)
-        st.caption(f"Signed in as **{name}**")
 
         phase = st.session_state.phase
         if phase == "enrollment":

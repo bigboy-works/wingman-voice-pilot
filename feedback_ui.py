@@ -114,20 +114,22 @@ def render_take_feedback_question(
         str((last.get("result") or {}).get("state") or "normal")
     )
     take_id = str(last["take_id"])
+    heard = predicted.replace("_", " ")
     with st.container(border=True):
-        st.markdown("**Did I hear that right?**")
-        st.caption(f"I heard **{predicted.replace('_', ' ')}**. Your feedback teaches the next takes.")
+        st.markdown(f"**Did I hear that right?** · {heard}")
         with st.container(horizontal=True, vertical_alignment="center"):
             yes = st.button(
-                "Yes, that was right",
+                "Yes",
                 icon=":material/thumb_up:",
                 type="primary",
                 key=f"heard_yes_{take_id}",
+                width="stretch",
             )
             no = st.button(
-                "No, ask me what it was",
+                "No",
                 icon=":material/thumb_down:",
                 key=f"heard_no_{take_id}",
+                width="stretch",
             )
     if yes:
         update_take_feedback(take_id, "correct")
@@ -172,11 +174,7 @@ def render_take_correction(
     take_id = last["take_id"]
 
     with st.container(border=True):
-        st.markdown("**Correct this take**")
-        st.caption(
-            f"We heard **{predicted}**. If that was wrong, pick what it actually was — "
-            "**normal** blends into your baseline; other states calibrate labels."
-        )
+        st.markdown("**What was it?**")
         with st.container(horizontal=True, vertical_alignment="bottom"):
             choice = st.selectbox(
                 "That was actually…",
