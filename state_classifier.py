@@ -1083,6 +1083,8 @@ def baseline_maturity(baseline: dict[str, Any] | None) -> tuple[float, float]:
         samples = 8.0
     else:
         samples = max(0.0, float(baseline.get("sample_count") or 0.0))
+    # Confirmed and corrected readings also settle the decision for this person.
+    samples += max(0.0, float((baseline or {}).get("feedback_samples") or 0.0))
     confidence = min(1.0, max(0.0, samples / BASELINE_MATURE_SAMPLES))
     return samples, confidence
 
@@ -1359,6 +1361,53 @@ def _with_intensity(
     return result
 
 
+def _feature_distance(current: dict[str, Any], prior: dict[str, Any]) -> float:
+    diffs: list[float] = []
+    for key in ("rate", "pitch", "volume"):
+        left = float(current.get(key) or 0.0)
+        right = float(prior.get(key) or 0.0)
+        denom = max(abs(left), abs(right), 1e-6)
+        diffs.append(abs(left - right) / denom)
+    return sum(diffs) / len(diffs) if diffs else 1.0
+
+
+def apply_recent_feedback(
+    scores: dict[str, float],
+    cues: dict[str, list[str]],
+    features: dict[str, Any],
+    recent: list[dict[str, Any]] | None,
+    *,
+    word_family: str | None,
+) -> None:
+    """
+    Let recent confirmed readings for this person influence a similar take.
+
+    Clear word indicators still decide the family. Recent memory only nudges
+    delivery that looks like a reading this person already confirmed.
+    """
+    if word_family or not recent:
+        return
+    seen: set[str] = set()
+    for item in reversed(recent[-12:]):
+        prior = item.get("features")
+        confirmed = canonicalize_state(str(item.get("confirmed_state") or ""))
+        if not isinstance(prior, dict) or confirmed not in STATES or confirmed in seen:
+            continue
+        if _feature_distance(features, prior) > 0.14:
+            continue
+        seen.add(confirmed)
+        if confirmed == "normal":
+            for name in list(scores):
+                if name != "normal":
+                    scores[name] = max(0.0, float(scores.get(name) or 0.0) - 0.28)
+            cues.setdefault("normal", []).append("similar to a recently confirmed normal take")
+        elif confirmed in scores:
+            scores[confirmed] = float(scores.get(confirmed) or 0.0) + 0.32
+            cues.setdefault(confirmed, []).append(
+                f"similar to a recently confirmed {confirmed.replace('_', ' ')} take"
+            )
+
+
 def classify_state(
     features: dict[str, Any],
     baseline: dict[str, Any] | None,
@@ -1367,6 +1416,7 @@ def classify_state(
     transcript: str | None = None,
     scenario: str = "test",
     intensity_bias: float = 0.0,
+    recent_feedback: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Classify emotional/voice state relative to a personal baseline.
@@ -1680,6 +1730,13 @@ def classify_state(
         scores[word_family] = float(scores.get(word_family) or 0.0) + WORD_PRECEDENCE_BOOST
         cues.setdefault(word_family, []).append("words take precedence")
     indicators = collect_word_indicators(transcript, lexical_acoustic)
+    apply_recent_feedback(
+        scores,
+        cues,
+        features,
+        recent_feedback,
+        word_family=word_family,
+    )
 
     ranked = sorted(
         ((name, sc) for name, sc in scores.items() if name != "normal"),

@@ -694,6 +694,67 @@ def test_settled_normal_stays_settled() -> None:
     assert result["intensity_label"] == "settled"
 
 
+def test_recent_confirmed_normal_nudges_a_similar_take() -> None:
+    from state_classifier import apply_recent_feedback
+
+    feats = {
+        "rate": 158.0,
+        "pitch": 186.0,
+        "volume": 0.108,
+        "pitch_stability": 0.13,
+        "volume_spike": 1.48,
+        "volume_fluctuation": 0.34,
+    }
+    scores = {name: 0.0 for name in (
+        "normal", "happy", "rushed", "frustrated", "nervous", "open_ended", "sad"
+    )}
+    scores["happy"] = 1.4
+    cues: dict[str, list[str]] = {name: [] for name in scores}
+    apply_recent_feedback(
+        scores,
+        cues,
+        feats,
+        [{"confirmed_state": "normal", "features": dict(feats)}],
+        word_family=None,
+    )
+    assert scores["happy"] < 1.4
+    assert any("recently confirmed normal" in cue for cue in cues["normal"])
+
+    untouched = dict(scores)
+    apply_recent_feedback(
+        scores,
+        cues,
+        feats,
+        [{"confirmed_state": "normal", "features": dict(feats)}],
+        word_family="happy",
+    )
+    assert scores == untouched
+
+
+def test_confirmed_feedback_cools_temperature() -> None:
+    feats = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    young = classify_state(
+        feats, {**BASELINE, "sample_count": 4.0}, TH, transcript="I'm so happy today"
+    )
+    settled = classify_state(
+        feats,
+        {**BASELINE, "sample_count": 4.0, "feedback_samples": 8.0},
+        TH,
+        transcript="I'm so happy today",
+    )
+    assert settled["temperature"] < young["temperature"], (
+        settled["temperature"],
+        young["temperature"],
+    )
+
+
 def test_intensity_correction_moves_the_personal_scale() -> None:
     from state_classifier import nudge_intensity_bias
 
@@ -738,6 +799,8 @@ def main() -> None:
         test_normal_can_show_mild_agitation,
         test_settled_normal_stays_settled,
         test_intensity_correction_moves_the_personal_scale,
+        test_recent_confirmed_normal_nudges_a_similar_take,
+        test_confirmed_feedback_cools_temperature,
     ]
     failed = 0
     for fn in tests:

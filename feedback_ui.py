@@ -175,6 +175,7 @@ def render_take_feedback_question(
     *,
     apply_correction: Callable[[str], None],
     apply_intensity: Callable[..., None] | None = None,
+    apply_confirmation: Callable[[], None] | None = None,
 ) -> None:
     """Ask whether the predicted state was right, then take the correction."""
     last = st.session_state.get("last_result")
@@ -188,7 +189,7 @@ def render_take_feedback_question(
         return
     if last.get("feedback_confirmed"):
         st.success(
-            "Feedback saved: that reading was right.",
+            "Feedback saved: that reading was right, and it was used to calibrate.",
             icon=":material/verified:",
         )
         render_intensity_question(apply_intensity=apply_intensity)
@@ -228,6 +229,8 @@ def render_take_feedback_question(
     if yes:
         update_take_feedback(take_id, "correct")
         last["feedback_confirmed"] = True
+        if apply_confirmation is not None:
+            apply_confirmation()
         st.rerun()
     elif no:
         update_take_feedback(take_id, "incorrect")

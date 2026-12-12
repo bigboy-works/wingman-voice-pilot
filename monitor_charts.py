@@ -8,6 +8,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from persistence import load_recent_feedback
 from state_classifier import STATE_COLORS, STATE_ICONS, canonicalize_state
 from whisper_transcribe import (
     fullest_transcript,
@@ -404,6 +405,12 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
             st.metric(
                 "Confidence",
                 f"{float(result.get('confidence') or 0.0):.0%}",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Recent feedback",
+                str(len(load_recent_feedback())),
                 border=True,
                 height="stretch",
             )

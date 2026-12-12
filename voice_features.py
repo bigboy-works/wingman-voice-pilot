@@ -299,4 +299,6 @@ def blend_baseline(
     # Per-microphone volume baselines travel with the person baseline.
     if isinstance(baseline.get("mic_volumes"), dict):
         out["mic_volumes"] = baseline["mic_volumes"]
+    if baseline.get("feedback_samples") is not None:
+        out["feedback_samples"] = float(baseline.get("feedback_samples") or 0.0)
     return out
