@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import re
 import tempfile
 from functools import lru_cache
@@ -38,7 +39,11 @@ def whisper_available() -> tuple[bool, str]:
 @lru_cache(maxsize=2)
 def _load_faster_whisper(model_size: str) -> Any:
     from faster_whisper import WhisperModel
+    import ctranslate2
 
+    # The CPU path prints an experimental MPS tip on Apple Silicon.
+    # Keep warnings that are actual failures.
+    ctranslate2.set_log_level(logging.ERROR)
     # int8 is a good default on Apple Silicon / CPU.
     return WhisperModel(model_size, device="cpu", compute_type="int8")
 

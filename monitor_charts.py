@@ -97,7 +97,7 @@ def monitor_option_seconds(
         },
         "tooltip": {
             "trigger": "axis",
-            "valueFormatter": "{c}%",
+            "valueFormatter": "%.1f",
         },
         "grid": {
             "left": _GRID_LEFT,
