@@ -7,7 +7,7 @@ from typing import Any, Callable
 import streamlit as st
 
 from persistence import update_take_feedback
-from state_classifier import DESIGN_STATES, canonicalize_state
+from state_classifier import DESIGN_STATES, INTENSITY_LEVELS, canonicalize_state
 
 
 def queue_feedback(item: dict[str, Any]) -> None:
@@ -87,27 +87,119 @@ def render_feedback_prompt() -> None:
         st.rerun()
 
 
+def render_intensity_question(
+    *,
+    apply_intensity: Callable[..., None] | None,
+) -> None:
+    """
+    After the state is settled, ask whether the level was right.
+
+    Optional: the tester can leave the predicted level as it is.
+    """
+    if apply_intensity is None:
+        return
+    last = st.session_state.get("last_result")
+    if not last or not last.get("take_id"):
+        return
+    if last.get("intensity_reviewed"):
+        corrected = last.get("corrected_intensity")
+        if corrected:
+            st.success(
+                f"Level saved as **{corrected}**.",
+                icon=":material/verified:",
+            )
+        else:
+            st.success(
+                "Level saved: that intensity was right.",
+                icon=":material/verified:",
+            )
+        return
+    if st.session_state.get("is_recording"):
+        return
+
+    result = last.get("result") or {}
+    take_id = str(last["take_id"])
+    label = str(result.get("intensity_label") or result.get("intensity") or "settled")
+    with st.container(border=True):
+        st.markdown(f"**Was the level right?** · {label}")
+        st.caption("The state can be right while the level is too high or too low.")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            yes = st.button(
+                "Yes, that level",
+                icon=":material/thumb_up:",
+                type="primary",
+                key=f"level_yes_{take_id}",
+                width="stretch",
+            )
+            no = st.button(
+                "The level was different",
+                icon=":material/tune:",
+                key=f"level_no_{take_id}",
+                width="stretch",
+            )
+            skip = st.button(
+                "Skip level",
+                icon=":material/skip_next:",
+                key=f"level_skip_{take_id}",
+                width="stretch",
+            )
+        if last.get("intensity_rejected") or no:
+            choice = st.segmented_control(
+                "The level was actually",
+                options=list(INTENSITY_LEVELS),
+                format_func=lambda value: "settled" if value == "none" else str(value),
+                key=f"level_choice_{take_id}",
+            )
+            save = st.button(
+                "Save level",
+                icon=":material/check:",
+                type="primary",
+                key=f"level_save_{take_id}",
+            )
+            if save and choice:
+                apply_intensity(confirmed=False, corrected=str(choice))
+                st.rerun()
+    if yes:
+        apply_intensity(confirmed=True)
+        st.rerun()
+    elif skip:
+        last["intensity_reviewed"] = True
+        last["intensity_confirmed"] = False
+        st.rerun()
+    elif no:
+        last["intensity_rejected"] = True
+        st.rerun()
+
+
 def render_take_feedback_question(
     *,
     apply_correction: Callable[[str], None],
+    apply_intensity: Callable[..., None] | None = None,
 ) -> None:
     """Ask whether the predicted state was right, then take the correction."""
     last = st.session_state.get("last_result")
     if not last or not last.get("take_id"):
         return
     if last.get("correction_applied"):
-        render_take_correction(apply_correction=apply_correction)
+        render_take_correction(
+            apply_correction=apply_correction,
+            apply_intensity=apply_intensity,
+        )
         return
     if last.get("feedback_confirmed"):
         st.success(
             "Feedback saved: that reading was right.",
             icon=":material/verified:",
         )
+        render_intensity_question(apply_intensity=apply_intensity)
         return
     if st.session_state.get("is_recording"):
         return
     if last.get("feedback_rejected"):
-        render_take_correction(apply_correction=apply_correction)
+        render_take_correction(
+            apply_correction=apply_correction,
+            apply_intensity=apply_intensity,
+        )
         return
 
     predicted = canonicalize_state(
@@ -115,8 +207,10 @@ def render_take_feedback_question(
     )
     take_id = str(last["take_id"])
     heard = predicted.replace("_", " ")
+    level = str((last.get("result") or {}).get("intensity_label") or "")
+    heading = f"{heard} · {level}" if level else heard
     with st.container(border=True):
-        st.markdown(f"**Did I hear that right?** · {heard}")
+        st.markdown(f"**Did I hear that right?** · {heading}")
         with st.container(horizontal=True, vertical_alignment="center"):
             yes = st.button(
                 "Yes",
@@ -144,6 +238,7 @@ def render_take_feedback_question(
 def render_take_correction(
     *,
     apply_correction: Callable[[str], None],
+    apply_intensity: Callable[..., None] | None = None,
 ) -> None:
     """
     After a prediction: let Scott say the take was actually normal / another state.
@@ -164,6 +259,7 @@ def render_take_correction(
             ),
             icon=":material/verified:",
         )
+        render_intensity_question(apply_intensity=apply_intensity)
         return
     if st.session_state.get("is_recording"):
         return

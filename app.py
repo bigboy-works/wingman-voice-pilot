@@ -16,13 +16,16 @@ from persistence import (
     get_threshold_version,
     load_baseline,
     load_history,
+    load_intensity_bias,
     load_thresholds,
     log_take,
     new_session_id,
     save_baseline,
+    save_intensity_bias,
     save_thresholds,
     set_profile_context,
     update_take_correction,
+    update_take_intensity,
 )
 from profile_gate import render_profile_gate, route_after_profile_select
 from profiles import clear_profile_baseline, get_profile, touch_profile
@@ -39,6 +42,8 @@ from state_classifier import (
     canonicalize_state,
     classify_state,
     default_thresholds,
+    estimate_intensity,
+    nudge_intensity_bias,
     nudge_thresholds_from_label,
 )
 from voice_features import blend_baseline, extract_feature_timeseries, extract_features
@@ -310,6 +315,7 @@ def process_live_snapshot(audio_bytes: bytes) -> dict[str, Any] | None:
         compare_base,
         st.session_state.thresholds,
         scenario="live",
+        intensity_bias=load_intensity_bias(),
     )
     if not mic_ready:
         result = apply_unready_mic_caution(result, mic_label)
@@ -354,6 +360,7 @@ def process_clip(
         st.session_state.thresholds,
         transcript=snippet,
         scenario="enroll" if labeled else "test",
+        intensity_bias=load_intensity_bias(),
     )
     if not mic_ready:
         result = apply_unready_mic_caution(result, mic_label)
@@ -380,6 +387,7 @@ def process_clip(
             "words": words,
             "duration_s": features.get("duration_s"),
             "series_points": series.get("points") or [],
+            "intensity_label": result.get("intensity_label"),
         }
     )
     st.session_state.trace = st.session_state.trace[-HISTORY_CHART_LIMIT:]
@@ -395,6 +403,12 @@ def process_clip(
         "mic_id": mic_id,
         "mic_ready": mic_ready,
         "word_indicators": result.get("word_indicators") or [],
+        "intensity": result.get("intensity"),
+        "intensity_score": result.get("intensity_score"),
+        "intensity_label": result.get("intensity_label"),
+        "intensity_note": result.get("intensity_note"),
+        "directed_at_agent": result.get("directed_at_agent"),
+        "agitation": result.get("agitation"),
     }
     if labeled:
         extra["intentional_label"] = True
@@ -565,6 +579,54 @@ def apply_take_correction(corrected_state: str) -> None:
     last["correction_applied"] = True
     last["corrected_state"] = corrected_state
     last["calibration_notes"] = notes
+    result = dict(last.get("result") or {})
+    if st.session_state.baseline is not None and last.get("features"):
+        result.update(
+            estimate_intensity(
+                last["features"],
+                st.session_state.baseline,
+                state=corrected_state,
+                transcript=last.get("transcript_snippet"),
+                scores=result.get("scores") if isinstance(result.get("scores"), dict) else {},
+                bias=load_intensity_bias(),
+            )
+        )
+        last["result"] = result
+    last["intensity_reviewed"] = False
+    st.session_state.last_result = last
+
+
+def apply_intensity_feedback(*, confirmed: bool, corrected: str | None = None) -> None:
+    """Save whether the predicted level was right, and learn from a correction."""
+    last = st.session_state.get("last_result")
+    if not last or not last.get("take_id"):
+        return
+    result = last.get("result") or {}
+    predicted = str(result.get("intensity") or "none")
+    update_take_intensity(
+        str(last["take_id"]),
+        predicted=predicted,
+        corrected=corrected,
+        confirmed=confirmed,
+    )
+    if not confirmed and corrected and corrected != predicted:
+        save_intensity_bias(
+            nudge_intensity_bias(load_intensity_bias(), predicted, corrected)
+        )
+        result = dict(result)
+        result["intensity"] = corrected
+        result["intensity_label"] = (
+            "mild agitation" if corrected == "low" and result.get("state") == "normal" else (
+                "settled" if corrected == "none" else corrected
+            )
+        )
+        result["intensity_note"] = (
+            "mild agitation" if result["intensity_label"] == "mild agitation" else None
+        )
+        last["result"] = result
+        last["corrected_intensity"] = corrected
+    last["intensity_reviewed"] = True
+    last["intensity_confirmed"] = bool(confirmed)
     st.session_state.last_result = last
 
 
@@ -916,14 +978,23 @@ def render_test_mode() -> None:
     last = st.session_state.last_result
     if last and last.get("result") and not last.get("labeled"):
         predicted = canonicalize_state(str(last["result"].get("state", "?")))
-        st.markdown(f"### Heard: {_format_state_label(str(predicted))}")
+        level = str((last["result"] or {}).get("intensity_label") or "")
+        heard = _format_state_label(str(predicted))
+        if level:
+            heard = f"{heard} · {level}"
+        st.markdown(f"### Heard: {heard}")
+        if (last["result"] or {}).get("directed_at_agent"):
+            st.caption("Aimed at the agent")
     shown = _shown_transcript(last) if last and not last.get("labeled") else ""
     if shown:
         st.caption(f"“{shown}”")
 
     # Feedback comes first after a take, before charts and debug detail.
     if last and not last.get("labeled"):
-        render_take_feedback_question(apply_correction=apply_take_correction)
+        render_take_feedback_question(
+            apply_correction=apply_take_correction,
+            apply_intensity=apply_intensity_feedback,
+        )
 
     render_live_monitor_fragment()
 

@@ -600,6 +600,109 @@ def test_live_scenario_is_warmer_than_test() -> None:
     assert live["scenario"] == "live"
 
 
+def test_slight_complaint_is_lower_intensity_than_strong_complaint() -> None:
+    quiet = {
+        "rate": 142.0,
+        "pitch": 182.0,
+        "volume": 0.102,
+        "pitch_stability": 0.10,
+        "volume_spike": 1.32,
+        "volume_fluctuation": 0.30,
+    }
+    strong_delivery = {
+        "rate": 190.0,
+        "pitch": 230.0,
+        "volume": 0.16,
+        "pitch_stability": 0.22,
+        "volume_spike": 2.1,
+        "volume_fluctuation": 0.42,
+    }
+    mild = classify_state(quiet, BASELINE, TH, transcript="I'm a bit annoyed")
+    strong = classify_state(
+        strong_delivery,
+        BASELINE,
+        TH,
+        transcript="I'm sick of you getting this wrong",
+    )
+    assert mild["state"] == "frustrated", mild["state"]
+    assert strong["state"] == "frustrated", strong["state"]
+    assert mild["intensity"] == "low", (mild["intensity"], mild["intensity_score"], mild["intensity_cues"])
+    assert strong["intensity"] in ("moderate", "high"), (
+        strong["intensity"],
+        strong["intensity_score"],
+    )
+    assert strong["intensity_score"] > mild["intensity_score"]
+    assert strong["directed_at_agent"] is True
+    assert mild["directed_at_agent"] is False
+
+
+def test_quiet_strong_complaint_stays_at_least_moderate() -> None:
+    quiet = {
+        "rate": 141.0,
+        "pitch": 181.0,
+        "volume": 0.101,
+        "pitch_stability": 0.10,
+        "volume_spike": 1.31,
+        "volume_fluctuation": 0.30,
+    }
+    result = classify_state(
+        quiet, BASELINE, TH, transcript="I'm sick of you getting this wrong"
+    )
+    assert result["state"] == "frustrated", result["state"]
+    assert result["intensity"] in ("moderate", "high"), (
+        result["intensity"],
+        result["intensity_score"],
+        result["intensity_cues"],
+    )
+    assert result["directed_at_agent"] is True
+
+
+def test_normal_can_show_mild_agitation() -> None:
+    feats = {
+        "rate": 158.0,
+        "pitch": 186.0,
+        "volume": 0.108,
+        "pitch_stability": 0.13,
+        "volume_spike": 1.48,
+        "volume_fluctuation": 0.34,
+    }
+    result = classify_state(
+        feats, BASELINE, TH, transcript="Okay so this is a test to see how I'm feeling"
+    )
+    assert result["state"] == "normal", (result["state"], result["scores"], result["cues"])
+    assert result["intensity"] == "low", (
+        result["intensity"],
+        result["intensity_score"],
+        result.get("agitation"),
+        result["intensity_cues"],
+    )
+    assert result["intensity_label"] == "mild agitation"
+
+
+def test_settled_normal_stays_settled() -> None:
+    feats = {
+        "rate": 140.0,
+        "pitch": 180.0,
+        "volume": 0.10,
+        "pitch_stability": 0.10,
+        "volume_spike": 1.3,
+        "volume_fluctuation": 0.3,
+    }
+    result = classify_state(feats, BASELINE, TH, transcript="Hello there")
+    assert result["state"] == "normal", result["state"]
+    assert result["intensity"] == "none", (result["intensity"], result.get("agitation"))
+    assert result["intensity_label"] == "settled"
+
+
+def test_intensity_correction_moves_the_personal_scale() -> None:
+    from state_classifier import nudge_intensity_bias
+
+    lowered = nudge_intensity_bias(0.0, "moderate", "low")
+    raised = nudge_intensity_bias(0.0, "low", "high")
+    assert lowered < 0
+    assert raised > 0
+
+
 def main() -> None:
     tests = [
         test_frustrated_keyword_not_sad,
@@ -630,6 +733,11 @@ def main() -> None:
         test_octave_shifted_pitch_is_not_a_large_drop,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
+        test_slight_complaint_is_lower_intensity_than_strong_complaint,
+        test_quiet_strong_complaint_stays_at_least_moderate,
+        test_normal_can_show_mild_agitation,
+        test_settled_normal_stays_settled,
+        test_intensity_correction_moves_the_personal_scale,
     ]
     failed = 0
     for fn in tests:

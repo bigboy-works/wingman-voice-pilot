@@ -1127,6 +1127,238 @@ def tempered_probabilities(
     return {name: value / total for name, value in exps.items()}
 
 
+INTENSITY_LEVELS = ("none", "low", "moderate", "high")
+_INTENSITY_RANK = {name: index for index, name in enumerate(INTENSITY_LEVELS)}
+
+_SOFTENER_RE = re.compile(
+    r"\b(a bit|a little|slightly|somewhat|kind of|kinda|mildly|not that|not very|sort of)\b"
+)
+_INTENSIFIER_RE = re.compile(
+    r"\b(so|really|very|extremely|completely|totally|absolutely|incredibly|super|furious)\b"
+)
+_STRONG_FRICTION_RE = re.compile(
+    r"\b(sick of|fed up|had enough|can't stand|cannot stand|ridiculous|useless|"
+    r"unacceptable|hate|hated|furious|livid|enough already|waste of)\b"
+)
+_MILD_FRICTION_RE = re.compile(
+    r"\b(annoyed|annoying|frustrated|irritated|irritating|ugh|come on)\b"
+)
+_STRONG_PRAISE_RE = re.compile(
+    r"\b(love|loved|amazing|fantastic|wonderful|incredible|perfect|excellent)\b"
+)
+_AGENT_RE = re.compile(
+    r"\b(you|you're|youre|you've|youve|you'd|youd|your|yourself)\b"
+)
+
+
+def directed_at_agent(transcript: str | None) -> bool:
+    """True when the wording is aimed at the listener."""
+    text = " ".join(_token_list(transcript))
+    return bool(text) and bool(_AGENT_RE.search(text))
+
+
+def intensity_level(score: float) -> str:
+    """Map a 0–1 intensity score onto none, low, moderate, or high."""
+    value = max(0.0, min(1.0, float(score)))
+    if value < 0.18:
+        return "none"
+    if value < 0.42:
+        return "low"
+    if value < 0.68:
+        return "moderate"
+    return "high"
+
+
+def intensity_label(level: str | None, *, note: str | None = None) -> str:
+    """Short label for the monitor and the feedback question."""
+    if note:
+        return note
+    if not level or level == "none":
+        return "settled"
+    return str(level)
+
+
+def nudge_intensity_bias(bias: float, predicted: str, corrected: str) -> float:
+    """Move the personal intensity offset toward the corrected level."""
+    delta = _INTENSITY_RANK.get(corrected, 1) - _INTENSITY_RANK.get(predicted, 1)
+    return round(max(-0.28, min(0.28, float(bias) + delta * 0.06)), 4)
+
+
+def _wording_intensity(transcript: str | None, state: str) -> tuple[float | None, list[str]]:
+    text = " ".join(_token_list(transcript))
+    if not text:
+        return None, []
+    notes: list[str] = []
+    softened = bool(_SOFTENER_RE.search(text))
+    intensified = bool(_INTENSIFIER_RE.search(text))
+    strong_friction = bool(_STRONG_FRICTION_RE.search(text))
+    mild_friction = bool(_MILD_FRICTION_RE.search(text))
+    strong_praise = bool(_STRONG_PRAISE_RE.search(text))
+    if softened:
+        notes.append("softened wording")
+    if intensified and (
+        strong_friction
+        or mild_friction
+        or strong_praise
+        or state in ("frustrated", "happy", "rushed", "nervous", "sad")
+    ):
+        notes.append("intensified wording")
+    if strong_friction:
+        notes.append("strong complaint wording")
+        score = 0.86 if intensified else 0.78
+    elif mild_friction or state == "frustrated":
+        notes.append("complaint wording")
+        score = 0.50
+        if intensified:
+            score = 0.74
+    elif strong_praise or (state == "happy" and intensified):
+        notes.append("strong positive wording")
+        score = 0.76
+    elif state == "happy":
+        notes.append("positive wording")
+        score = 0.48
+    elif state in ("rushed", "nervous", "sad") and intensified:
+        score = 0.70
+    elif state in ("rushed", "nervous", "sad"):
+        score = 0.46
+    else:
+        score = 0.22 if mild_friction else None
+    if score is None:
+        return None, notes
+    if softened:
+        score = min(score, 0.34)
+    return score, notes
+
+
+def estimate_intensity(
+    features: dict[str, Any],
+    baseline: dict[str, Any],
+    *,
+    state: str,
+    transcript: str | None = None,
+    scores: dict[str, float] | None = None,
+    bias: float = 0.0,
+) -> dict[str, Any]:
+    """
+    Intensity of the current state, separate from which state was chosen.
+
+    Wording strength and delivery extremes both count. A softened complaint
+    stays low unless the delivery itself is extreme. Strong complaint wording
+    stays at least moderate even when the voice is quiet. On a normal take,
+    mild agitation is reported as low intensity without changing the state.
+    """
+    r = _delta(features, baseline, "rate")
+    p = _delta(features, baseline, "pitch")
+    v = _delta(features, baseline, "volume")
+    stab_delta = float(features.get("pitch_stability") or 0.0) - float(
+        baseline.get("pitch_stability") or 0.0
+    )
+    spike_delta = float(features.get("volume_spike") or 0.0) - float(
+        baseline.get("volume_spike") or 0.0
+    )
+    fluc_delta = float(features.get("volume_fluctuation") or 0.0) - float(
+        baseline.get("volume_fluctuation") or 0.0
+    )
+    state = canonicalize_state(state)
+    notes: list[str] = []
+
+    rise = (
+        min(max(r, 0.0) / 0.35, 1.0) * 0.28
+        + min(max(p, 0.0) / 0.30, 1.0) * 0.18
+        + min(max(v, 0.0) / 0.30, 1.0) * 0.20
+        + min(max(spike_delta, 0.0) / 0.45, 1.0) * 0.20
+        + min(max(stab_delta, 0.0) / 0.20, 1.0) * 0.08
+        + min(max(fluc_delta, 0.0) / 0.25, 1.0) * 0.06
+    )
+    drop = (
+        min(max(-p, 0.0) / 0.30, 1.0) * 0.34
+        + min(max(-v, 0.0) / 0.30, 1.0) * 0.34
+        + min(max(-r, 0.0) / 0.30, 1.0) * 0.32
+    )
+    agitation = min(
+        1.0,
+        min(max(spike_delta, 0.0) / 0.35, 1.0) * 0.42
+        + min(max(r, 0.0) / 0.30, 1.0) * 0.28
+        + min(max(stab_delta, 0.0) / 0.18, 1.0) * 0.18
+        + min(max(v, 0.0) / 0.28, 1.0) * 0.12,
+    )
+    if state == "sad":
+        acoustic = drop
+        notes.append("low-energy distance from baseline")
+    elif state == "normal":
+        acoustic = agitation * 0.85
+    else:
+        acoustic = rise
+    if agitation >= 0.45:
+        notes.append("delivery well away from baseline")
+    elif agitation >= 0.22:
+        notes.append("delivery a little away from baseline")
+
+    wording, wording_notes = _wording_intensity(transcript, state)
+    notes.extend(wording_notes)
+    if wording is None:
+        combined = acoustic
+    else:
+        combined = 0.62 * wording + 0.38 * acoustic
+        if wording <= 0.34 and acoustic < 0.72:
+            combined = min(combined, 0.38)
+        if wording >= 0.74:
+            combined = max(combined, 0.62 if acoustic < 0.50 else 0.74)
+
+    combined = max(0.0, min(1.0, combined + float(bias or 0.0)))
+    level = intensity_level(combined)
+    note = None
+    scores = scores or {}
+    frustrated_score = float(scores.get("frustrated") or 0.0)
+    text = " ".join(_token_list(transcript))
+    mild_words = bool(text) and (
+        bool(_MILD_FRICTION_RE.search(text)) or bool(_SOFTENER_RE.search(text))
+    )
+    if state == "normal" and (
+        agitation >= 0.22 or frustrated_score >= 0.45 or mild_words
+    ):
+        if level == "none":
+            level = "low"
+            combined = max(combined, 0.22)
+        if level == "low":
+            note = "mild agitation"
+            notes.append("mild agitation while the state stays normal")
+    aimed = directed_at_agent(transcript) and (
+        state == "frustrated" or note == "mild agitation" or mild_words
+    )
+    if aimed:
+        notes.append("wording aimed at the agent")
+    return {
+        "intensity": level,
+        "intensity_score": round(combined, 3),
+        "intensity_label": intensity_label(level, note=note),
+        "intensity_note": note,
+        "intensity_cues": notes,
+        "directed_at_agent": bool(aimed),
+        "agitation": round(agitation, 3),
+    }
+
+
+def _with_intensity(
+    result: dict[str, Any],
+    features: dict[str, Any],
+    baseline: dict[str, Any],
+    transcript: str | None,
+    bias: float,
+) -> dict[str, Any]:
+    result.update(
+        estimate_intensity(
+            features,
+            baseline,
+            state=str(result.get("state") or "normal"),
+            transcript=transcript,
+            scores=result.get("scores") if isinstance(result.get("scores"), dict) else {},
+            bias=bias,
+        )
+    )
+    return result
+
+
 def classify_state(
     features: dict[str, Any],
     baseline: dict[str, Any] | None,
@@ -1134,6 +1366,7 @@ def classify_state(
     *,
     transcript: str | None = None,
     scenario: str = "test",
+    intensity_bias: float = 0.0,
 ) -> dict[str, Any]:
     """
     Classify emotional/voice state relative to a personal baseline.
@@ -1152,6 +1385,13 @@ def classify_state(
             "scenario": scenario,
             "temperature": None,
             "confidence": 0.0,
+            "intensity": "none",
+            "intensity_score": 0.0,
+            "intensity_label": "settled",
+            "intensity_note": None,
+            "intensity_cues": [],
+            "directed_at_agent": False,
+            "agitation": 0.0,
         }
 
     r = _delta(features, baseline, "rate")
@@ -1193,7 +1433,7 @@ def classify_state(
         quiet_scores = {s: 0.0 for s in STATES}
         quiet_scores["normal"] = 1.0
         probs = tempered_probabilities(quiet_scores, temp)
-        return {
+        quiet = {
             "state": "normal",
             "score": 0.0,
             "deviations": percent_deviations(features, baseline),
@@ -1223,6 +1463,7 @@ def classify_state(
             "probabilities": {k: round(v, 3) for k, v in probs.items()},
             "lead_state": "normal",
         }
+        return _with_intensity(quiet, features, baseline, transcript, intensity_bias)
 
     scores: dict[str, float] = {s: 0.0 for s in STATES}
     cues: dict[str, list[str]] = {s: [] for s in STATES}
@@ -1583,7 +1824,7 @@ def classify_state(
     if held:
         confidence = min(confidence, 0.55)
 
-    return {
+    decided = {
         "state": state,
         "score": round(float(score), 2),
         "deviations": percent_deviations(features, baseline),
@@ -1600,6 +1841,7 @@ def classify_state(
         "probabilities": {k: round(v, 3) for k, v in probs.items()},
         "lead_state": lead_name if lead_name in STATES else state,
     }
+    return _with_intensity(decided, features, baseline, transcript, intensity_bias)
 
 
 def nudge_thresholds_from_label(
