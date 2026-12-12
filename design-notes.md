@@ -23,7 +23,7 @@
 - Post-baseline primary modes: Enroll | Test, chosen in the sidebar. Enroll = equal-grid pills + human notes; Test = soundbite + correction
 - Ordinary speech stays normal. A pitch track near half or double the baseline is compared at the matching octave, so ordinary speech is not read as a large pitch drop. Delivery alone does not label ordinary wording as sad or fatigued. Hurt or low-mood wording still keeps sad. Fatigue wording still keeps fatigued.
 - Live monitor ECG chart: Rate/Pitch/Volume % vs baseline (symbols visible on sparse takes)
-- Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped). Prior takes sit in **History**, in the sidebar under Start recording. History starts collapsed.
+- Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped). The chart and word strip share a tighter left margin, with whole-percent axis labels. Each word stays at its spoken second, and nearby labels move onto another row so they stay readable. Prior takes sit in **History**, in the sidebar under Start recording. History starts collapsed.
 - Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators
 - Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
 - After a Test take, ask “Did I hear that right?” with short Yes and No buttons. Yes saves the feedback. No asks what the take actually was. “That was normal” blends baseline; other states labeled-calibrate.

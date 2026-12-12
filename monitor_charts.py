@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pandas as pd
@@ -16,8 +17,11 @@ from whisper_transcribe import (
 )
 
 # Shared left/right grid so ECG + word strip line up visually.
-_GRID_LEFT = 56
-_GRID_RIGHT = 28
+# Left margin fits whole-percent labels without the extra inset.
+_GRID_LEFT = 40
+_GRID_RIGHT = 12
+_WORD_PLOT_WIDTH_PX = 640.0
+_WORD_CHAR_PX = 7.2
 
 
 def format_seconds_label(seconds: float) -> str:
@@ -98,7 +102,7 @@ def monitor_option_seconds(
         "grid": {
             "left": _GRID_LEFT,
             "right": _GRID_RIGHT,
-            "top": 40,
+            "top": 36,
             "bottom": 40,
         },
         "xAxis": {
@@ -120,15 +124,23 @@ def monitor_option_seconds(
         "yAxis": {
             "type": "value",
             "name": "% vs baseline",
-            "nameTextStyle": {"fontFamily": "IBM Plex Mono, monospace", "fontSize": 11},
+            "nameLocation": "end",
+            "nameGap": 8,
+            "nameTextStyle": {
+                "fontFamily": "IBM Plex Mono, monospace",
+                "fontSize": 11,
+                "align": "left",
+            },
             "splitLine": {"lineStyle": {"color": "#cbd5e1", "type": "dashed"}},
             "axisLabel": {
                 "formatter": "{value}%",
                 "fontFamily": "IBM Plex Mono, monospace",
                 "fontSize": 10,
+                "margin": 6,
             },
-            "min": y_min - pad,
-            "max": y_max + pad * 0.5,
+            "min": math.floor(y_min - pad),
+            "max": math.ceil(y_max + pad * 0.5),
+            "minInterval": 1,
             "scale": True,
         },
         "series": [
@@ -192,6 +204,57 @@ def _clean_timed_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _label_width_seconds(word: str, span: float) -> float:
+    """Approximate label width on the shared seconds axis."""
+    return (max(len(word), 1) * _WORD_CHAR_PX + 10.0) / _WORD_PLOT_WIDTH_PX * span
+
+
+def place_word_labels(
+    words: list[dict[str, Any]],
+    *,
+    span: float,
+) -> tuple[list[dict[str, Any]], int]:
+    """
+    Keep each word at its spoken second, and move the label to the lowest
+    row where it does not cover a neighbor.
+    """
+    rows: list[list[tuple[float, float]]] = []
+    points: list[dict[str, Any]] = []
+    ordered = sorted(words, key=lambda item: float(item["start"]))
+    for word in ordered:
+        start = float(word["start"])
+        width = _label_width_seconds(str(word["word"]), span)
+        left = start - width / 2.0
+        right = start + width / 2.0
+        if left < 0:
+            right -= left
+            left = 0.0
+        if right > span:
+            left -= right - span
+            right = span
+            left = max(left, 0.0)
+        chosen = None
+        for index, occupied in enumerate(rows):
+            gap = 0.04 * span / 17.0
+            if all(
+                right + gap <= other_left or left >= other_right + gap
+                for other_left, other_right in occupied
+            ):
+                chosen = index
+                break
+        if chosen is None:
+            rows.append([])
+            chosen = len(rows) - 1
+        rows[chosen].append((left, right))
+        points.append(
+            {
+                "value": [start, chosen],
+                "name": word["word"],
+            }
+        )
+    return points, max(len(rows), 1)
+
+
 def word_timeline_option(
     words: list[dict[str, Any]],
     *,
@@ -201,23 +264,14 @@ def word_timeline_option(
     Word strip on the SAME 0…duration value axis as the ECG.
 
     Looking straight up from a word hits rate/pitch/volume at that second.
+    Nearby labels move onto another row so each word stays readable.
     """
     cleaned = _clean_timed_words(words)
     if not cleaned:
         return None
 
     span = max(float(duration_s), max(float(w["end"]) for w in cleaned), 0.5)
-    step = 1 if len(cleaned) <= 14 else max(1, len(cleaned) // 12)
-    points: list[dict[str, Any]] = []
-    for i, w in enumerate(cleaned):
-        if i % step != 0 and i != len(cleaned) - 1:
-            continue
-        points.append(
-            {
-                "value": [float(w["start"]), 1],
-                "name": w["word"],
-            }
-        )
+    points, row_count = place_word_labels(cleaned, span=span)
 
     return {
         "animation": False,
@@ -225,7 +279,7 @@ def word_timeline_option(
         "grid": {
             "left": _GRID_LEFT,
             "right": _GRID_RIGHT,
-            "top": 24,
+            "top": 22,
             "bottom": 36,
         },
         "xAxis": {
@@ -246,8 +300,9 @@ def word_timeline_option(
         },
         "yAxis": {
             "type": "value",
-            "min": 0,
-            "max": 2,
+            "min": -0.45,
+            "max": row_count - 0.15,
+            "inverse": True,
             "show": False,
         },
         "tooltip": {"trigger": "item", "formatter": "{b}"},
@@ -255,7 +310,7 @@ def word_timeline_option(
             {
                 "type": "scatter",
                 "name": "word",
-                "symbolSize": 10,
+                "symbolSize": 9,
                 "data": points,
                 "itemStyle": {"color": "#475569"},
                 "label": {
@@ -265,10 +320,12 @@ def word_timeline_option(
                     "color": "#0f172a",
                     "fontFamily": "IBM Plex Sans, sans-serif",
                     "fontSize": 12,
-                    "distance": 6,
+                    "distance": 4,
                 },
+                "labelLayout": {"moveOverlap": "shiftY", "hideOverlap": False},
             }
         ],
+        "_row_count": row_count,
     }
 
 
@@ -315,9 +372,10 @@ def render_aligned_take_monitor(
     if cleaned:
         strip = word_timeline_option(cleaned, duration_s=span)
         if strip:
+            row_count = int(strip.pop("_row_count", 1) or 1)
             st.echarts_chart(
                 strip,
-                height=120,
+                height=max(120, 72 + row_count * 28),
                 key="voice_word_strip",
                 alt=f"Words aligned to seconds into the take: {display_phrase}",
             )
