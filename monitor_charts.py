@@ -530,10 +530,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
     if not has_detail and not recording:
         return
 
-    details = st.expander("Details", expanded=True, on_change="rerun")
-    if not details.open:
-        return
-    with details:
+    with st.container():
         with st.container(horizontal=True, vertical_alignment="center"):
             st.markdown("**Voice monitor**")
             if enrolled_label:

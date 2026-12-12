@@ -637,6 +637,28 @@ def render_sidebar() -> None:
                     st.session_state.is_recording = False
                 st.session_state.work_mode = mode
 
+            active = st.session_state.get("work_mode") or "Test"
+            if active == "Enroll":
+                state = st.session_state.get("enroll_state")
+                if state:
+                    data = capture_audio_clip(
+                        key=f"enroll_mode_mic_{state}",
+                        start_label="Start recording",
+                        stop_hint=(
+                            f"Speak in a {state} voice — press Stop recording when finished"
+                        ),
+                    )
+                    if data is not None:
+                        st.session_state.pending_enroll_clip = data
+            else:
+                data = capture_audio_clip(
+                    key="test_mode_mic",
+                    start_label="Start recording",
+                    stop_hint="Speak, then press Stop recording",
+                )
+                if data is not None:
+                    st.session_state.pending_test_clip = data
+
         if st.button(
             "Switch profile",
             icon=":material/group:",
@@ -846,13 +868,7 @@ def render_enroll_mode() -> None:
             st.write(notes["sounds_like"])
             st.write(notes["aim_for"])
 
-    data = capture_audio_clip(
-        key=f"enroll_mode_mic_{state}",
-        start_label="Start recording",
-        stop_hint=(
-            f"Speak in a {state} voice — press Stop recording when finished"
-        ),
-    )
+    data = st.session_state.pop("pending_enroll_clip", None)
     _render_new_mic_note()
     _consume_live_snapshot_if_pending()
 
@@ -893,11 +909,7 @@ def render_enroll_mode() -> None:
 
 def render_test_mode() -> None:
     """Blind soundbite — see the model’s prediction. Correction lives here."""
-    data = capture_audio_clip(
-        key="test_mode_mic",
-        start_label="Start recording",
-        stop_hint="Speak, then press Stop recording",
-    )
+    data = st.session_state.pop("pending_test_clip", None)
     _render_new_mic_note()
     _consume_live_snapshot_if_pending()
 
