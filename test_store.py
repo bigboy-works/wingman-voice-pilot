@@ -56,6 +56,23 @@ class StoreTests(unittest.TestCase):
         stored = (Path(self._tmp.name) / "access" / "invites.json").read_text(encoding="utf-8")
         self.assertNotIn(code, stored)
 
+    def test_login_opens_only_the_matching_account(self) -> None:
+        from accounts import authenticate, create_account, validate_new_account
+        from profiles import create_profile
+
+        alex = create_profile("Alex")
+        validate_new_account("Alex", "bluebird")
+        create_account("Alex", "bluebird", alex["id"])
+        matched = authenticate("alex", "bluebird")
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["profile_id"], alex["id"])
+        self.assertIsNone(authenticate("Alex", "wrong-password"))
+        self.assertIsNone(authenticate("Sam", "bluebird"))
+        stored = (Path(self._tmp.name) / "access" / "accounts.json").read_text(encoding="utf-8")
+        self.assertNotIn("bluebird", stored)
+        with self.assertRaises(ValueError):
+            validate_new_account("Alex", "another-password")
+
     def test_two_profiles_keep_separate_baselines(self) -> None:
         from persistence import load_baseline, save_baseline, set_profile_context
         from profiles import create_profile

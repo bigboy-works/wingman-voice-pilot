@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from access import bind_invite, find_invite
+from accounts import authenticate, create_account, validate_new_account
 from profiles import create_profile, get_profile, list_profiles, profile_has_baseline
 from store import hosted_mode
 
@@ -17,69 +17,57 @@ def _enter_profile(profile_id: str, name: str) -> None:
 
 
 def render_hosted_gate() -> None:
-    """Invite-only entry. A tester sees only the profile bound to their code."""
+    """Login screen. A signed-in tester opens only their own profile."""
     st.title("Wingman Voice Pilot", anchor=False)
-    st.markdown("### Enter your invite")
-    st.caption("Your invite opens only your own baseline and history.")
+    st.markdown("### Sign in")
+    st.caption("Sign in to open your own baseline and history.")
 
-    accepted = st.session_state.get("accepted_invite")
-    invite = find_invite(accepted) if accepted else None
-    if accepted and invite is None:
-        st.session_state.accepted_invite = None
-        accepted = None
+    with st.form("login_form"):
+        name = st.text_input("Your name", placeholder="e.g. Alex", max_chars=40, key="login_name")
+        password = st.text_input("Password", type="password", max_chars=80, key="login_password")
+        signed_in = st.form_submit_button(
+            "Sign in",
+            type="primary",
+            width="stretch",
+            icon=":material/login:",
+        )
+    if signed_in:
+        account = authenticate(name, password)
+        if account is None or not account.get("profile_id"):
+            st.error("That name or password did not match.", icon=":material/error:")
+        else:
+            profile = get_profile(str(account["profile_id"]))
+            if profile is None:
+                st.error("This account’s profile is missing. Create the account again.", icon=":material/error:")
+            else:
+                _enter_profile(str(account["profile_id"]), str(profile.get("name") or account["name"]))
 
-    if not accepted or invite is None:
-        with st.form("invite_entry_form"):
-            code = st.text_input("Invite code", type="password", max_chars=80)
-            submitted = st.form_submit_button(
-                "Continue",
-                type="primary",
-                width="stretch",
-                icon=":material/key:",
-            )
-        if submitted:
-            found = find_invite(code)
-            if found is None:
-                st.error("That invite code was not recognized.", icon=":material/error:")
-                return
-            st.session_state.accepted_invite = code.strip()
-            bound = found.get("profile_id")
-            if bound:
-                profile = get_profile(str(bound))
-                if profile:
-                    _enter_profile(str(bound), str(profile.get("name") or "Tester"))
-                    return
-            st.rerun()
-        return
-
-    bound = invite.get("profile_id")
-    if bound:
-        profile = get_profile(str(bound))
-        if profile:
-            _enter_profile(str(bound), str(profile.get("name") or "Tester"))
-            return
-        st.error("This invite’s profile is missing. Ask for a new invite.", icon=":material/error:")
-        return
-
-    st.markdown("**Create your profile**")
-    with st.form("hosted_create_profile"):
-        name = st.text_input("Your name", placeholder="e.g. Alex", max_chars=40)
-        submitted = st.form_submit_button(
-            "Create and continue",
+    st.divider()
+    st.markdown("### Create an account")
+    st.caption("Use this the first time. Your name and password open this profile later.")
+    with st.form("create_account_form"):
+        new_name = st.text_input("Your name", placeholder="e.g. Alex", max_chars=40, key="new_account_name")
+        new_password = st.text_input(
+            "Password",
+            type="password",
+            max_chars=80,
+            key="new_account_password",
+        )
+        created_submit = st.form_submit_button(
+            "Create account",
             type="primary",
             width="stretch",
             icon=":material/person_add:",
         )
-    if submitted:
+    if created_submit:
         try:
-            created = create_profile(name)
+            validate_new_account(new_name, new_password)
+            created = create_profile(new_name)
+            create_account(new_name, new_password, str(created["id"]))
         except ValueError as exc:
             st.error(str(exc), icon=":material/error:")
             return
-        bound_invite = bind_invite(str(accepted), str(created["id"]))
-        profile_id = str((bound_invite or {}).get("profile_id") or created["id"])
-        profile = get_profile(profile_id) or created
-        _enter_profile(profile_id, str(profile.get("name") or created["name"]))
+        _enter_profile(str(created["id"]), str(created["name"]))
 
 
 def render_profile_gate() -> None:

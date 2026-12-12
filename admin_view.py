@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from access import create_invite, list_invites
+from accounts import list_accounts
 from persistence import (
     compute_admin_aggregates,
     load_all_profiles_history,
@@ -142,28 +142,17 @@ def render_admin_view() -> None:
         "Telemetry across profiles in the persistence store. "
         "Features and feedback only — no raw audio."
     )
-    st.markdown("**Tester invites**")
-    st.caption("Each invite opens one profile. The code is shown once, when it is created.")
-    with st.form("create_invite"):
-        label = st.text_input("Invite label", placeholder="e.g. Alex", max_chars=40)
-        created = st.form_submit_button(
-            "Create invite",
-            type="primary",
-            icon=":material/person_add:",
-        )
-    if created:
-        st.session_state.latest_invite_code = create_invite(label)
-    latest = st.session_state.get("latest_invite_code")
-    if latest:
-        st.code(str(latest))
-        st.caption("Copy this code and send it to one tester.")
-    invites = list_invites()
-    if invites:
+    st.markdown("**Tester accounts**")
+    st.caption("Each account opens one profile. Passwords are stored only as hashes.")
+    accounts = list_accounts()
+    if accounts:
         st.dataframe(
-            invites,
+            accounts,
             hide_index=True,
-            alt="Invite status for each tester, without the invite codes",
+            alt="Tester account names and when each account was created",
         )
+    else:
+        st.caption("No tester accounts yet. Friends create one on the login screen.")
 
     profiles = list_profiles()
     history = load_all_profiles_history()

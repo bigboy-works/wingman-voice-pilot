@@ -41,11 +41,10 @@ The Streamlit process is the server. Profile files are the persistence backend.
 ```bash
 export WINGMAN_HOSTED=1
 export WINGMAN_DATA_DIR="$PWD/logs"
-.venv/bin/python access.py "Alex"
 .venv/bin/streamlit run app.py --server.address=0.0.0.0
 ```
 
-`WINGMAN_DATA_DIR` should point at a disk that survives restarts. Each invite code opens only the profile created with that code. Create more codes from Admin after unlocking it, or with `python access.py "label"`. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
+`WINGMAN_DATA_DIR` should point at a disk that survives restarts. Hosted testing starts on a login screen. A friend creates an account with a name and password, and that account opens only their own profile. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
 
 Local runs without `WINGMAN_HOSTED` still show the profile picker on this computer.
 
@@ -62,6 +61,7 @@ logs/profiles/
     thresholds.json
     intensity.json
     recent_feedback.json
+  ../access/accounts.json    # login names and password hashes
   ../access/invites.json     # invite hashes, not the codes
 ```
 

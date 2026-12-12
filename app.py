@@ -144,7 +144,7 @@ def init_state() -> None:
         "session_id": new_session_id(),
         "pending_feedback": [],
         "admin_unlocked": False,
-        "accepted_invite": None,
+        "signed_in_name": None,
         "view": "tester",
         "hydrated": False,
         # Post-baseline primary mode: Enroll (label takes) vs Test (soundbite).
@@ -855,7 +855,7 @@ def render_sidebar() -> None:
             width="stretch",
         ):
             switch_profile()
-            st.session_state.accepted_invite = None
+            st.session_state.signed_in_name = None
             st.rerun()
 
         settings = st.expander("Settings", on_change="rerun")
