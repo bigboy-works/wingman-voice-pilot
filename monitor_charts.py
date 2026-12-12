@@ -8,6 +8,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from persistence import load_recent_feedback
 from state_classifier import STATE_COLORS, STATE_ICONS, canonicalize_state
 from whisper_transcribe import (
     fullest_transcript,
@@ -408,6 +409,18 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
                 height="stretch",
             )
             st.metric(
+                "Recent feedback",
+                str(len(load_recent_feedback())),
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Intensity",
+                str(result.get("intensity_label") or result.get("intensity") or "—"),
+                border=True,
+                height="stretch",
+            )
+            st.metric(
                 "Baseline samples",
                 f"{float(result.get('baseline_samples') or 0.0):.0f}",
                 border=True,
@@ -502,6 +515,14 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
                     "agrees": "Agrees with delivery",
                 },
             )
+        intensity_cues = result.get("intensity_cues") or []
+        if intensity_cues:
+            st.caption(
+                "Intensity · "
+                + str(result.get("intensity_label") or "")
+                + " · "
+                + " · ".join(str(c) for c in intensity_cues)
+            )
         cues = result.get("cues") or []
         if cues:
             st.caption("Cues · " + " · ".join(str(c) for c in cues))
@@ -523,6 +544,8 @@ def render_take_history() -> None:
             return
         for point in reversed(history[-12:]):
             state = str(point.get("state") or "normal").replace("_", " ")
+            if point.get("intensity_label"):
+                state = f"{state} · {point.get('intensity_label')}"
             words = str(point.get("transcript") or "").strip()
             stamp = str(point.get("t") or "").strip()
             heading = (
@@ -538,6 +561,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
 
     enrolled_label: str | None = None
     model_state = "warming_up"
+    intensity_result: dict[str, Any] = {}
 
     if recording and preview:
         model_state = (preview.get("result") or {}).get("state", "warming_up")
@@ -548,6 +572,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
         duration_s = float(preview.get("duration_s") or 0.0)
         words: list[dict[str, Any]] = []
         phrase = None
+        intensity_result = (preview.get("result") or {})
     else:
         model_state = (last or {}).get("result", {}).get("state", "warming_up")
         score = (last or {}).get("result", {}).get("score")
@@ -560,6 +585,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
             or 0.0
         )
         words = list((last or {}).get("words") or [])
+        intensity_result = (last or {}).get("result") or {}
         phrase = fullest_transcript(
             (last or {}).get("transcript_snippet") or "",
             words,
@@ -631,6 +657,22 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
                     )
             elif display_state and display_state != "warming_up":
                 st.badge(display_state.replace("_", " "), icon=icon, color=color)
+            level = str(intensity_result.get("intensity_label") or "")
+            if level and display_state != "warming_up":
+                level_color = {
+                    "settled": "green",
+                    "low": "blue",
+                    "moderate": "orange",
+                    "high": "red",
+                    "mild agitation": "yellow",
+                }.get(level, "gray")
+                st.badge(level, icon=":material/speed:", color=level_color)
+            if intensity_result.get("directed_at_agent") and display_state != "warming_up":
+                st.badge(
+                    "aimed at the agent",
+                    icon=":material/record_voice_over:",
+                    color="red",
+                )
             if recording:
                 st.badge("live", icon=":material/fiber_manual_record:", color="red")
             if score is not None and not enrolled_label and display_state != "warming_up":

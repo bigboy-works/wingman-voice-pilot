@@ -16,6 +16,7 @@ import streamlit as st
 from feedback_ui import queue_feedback
 from persistence import (
     get_threshold_version,
+    load_recent_feedback,
     log_take,
     save_baseline,
     save_thresholds,
@@ -193,6 +194,7 @@ def finish_enrollment(
             th,
             transcript=take.get("transcript_snippet"),
             scenario="enrollment",
+            recent_feedback=load_recent_feedback(),
         )
         if not mic_ready:
             result = apply_unready_mic_caution(result, mic_label)
@@ -428,6 +430,7 @@ def render_enrollment_wizard(
                 st.session_state.thresholds,
                 transcript=snippet,
                 scenario="enrollment",
+                recent_feedback=load_recent_feedback(),
             )
             if not mic_ready:
                 result = apply_unready_mic_caution(result, mic_label)

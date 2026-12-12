@@ -16,13 +16,18 @@ from persistence import (
     get_threshold_version,
     load_baseline,
     load_history,
+    load_intensity_bias,
+    load_recent_feedback,
     load_thresholds,
     log_take,
     new_session_id,
     save_baseline,
+    save_intensity_bias,
     save_thresholds,
+    remember_feedback,
     set_profile_context,
     update_take_correction,
+    update_take_intensity,
 )
 from profile_gate import render_profile_gate, route_after_profile_select
 from profiles import clear_profile_baseline, get_profile, touch_profile
@@ -39,6 +44,8 @@ from state_classifier import (
     canonicalize_state,
     classify_state,
     default_thresholds,
+    estimate_intensity,
+    nudge_intensity_bias,
     nudge_thresholds_from_label,
 )
 from voice_features import blend_baseline, extract_feature_timeseries, extract_features
@@ -310,6 +317,8 @@ def process_live_snapshot(audio_bytes: bytes) -> dict[str, Any] | None:
         compare_base,
         st.session_state.thresholds,
         scenario="live",
+        intensity_bias=load_intensity_bias(),
+        recent_feedback=load_recent_feedback(),
     )
     if not mic_ready:
         result = apply_unready_mic_caution(result, mic_label)
@@ -354,6 +363,8 @@ def process_clip(
         st.session_state.thresholds,
         transcript=snippet,
         scenario="enroll" if labeled else "test",
+        intensity_bias=load_intensity_bias(),
+        recent_feedback=load_recent_feedback(),
     )
     if not mic_ready:
         result = apply_unready_mic_caution(result, mic_label)
@@ -380,6 +391,7 @@ def process_clip(
             "words": words,
             "duration_s": features.get("duration_s"),
             "series_points": series.get("points") or [],
+            "intensity_label": result.get("intensity_label"),
         }
     )
     st.session_state.trace = st.session_state.trace[-HISTORY_CHART_LIMIT:]
@@ -395,6 +407,12 @@ def process_clip(
         "mic_id": mic_id,
         "mic_ready": mic_ready,
         "word_indicators": result.get("word_indicators") or [],
+        "intensity": result.get("intensity"),
+        "intensity_score": result.get("intensity_score"),
+        "intensity_label": result.get("intensity_label"),
+        "intensity_note": result.get("intensity_note"),
+        "directed_at_agent": result.get("directed_at_agent"),
+        "agitation": result.get("agitation"),
     }
     if labeled:
         extra["intentional_label"] = True
@@ -485,6 +503,122 @@ def process_clip(
     return st.session_state.last_result
 
 
+def _note_feedback_sample() -> None:
+    """Count this feedback toward how settled this person's readings are."""
+    baseline = st.session_state.get("baseline")
+    if not isinstance(baseline, dict):
+        return
+    updated = dict(baseline)
+    updated["feedback_samples"] = float(updated.get("feedback_samples") or 0.0) + 1.0
+    st.session_state.baseline = updated
+    save_baseline(
+        updated,
+        meta={
+            "source": "feedback_calibration",
+            "session_id": st.session_state.session_id,
+        },
+    )
+
+
+def _remember_current_feedback(
+    *,
+    confirmed_state: str,
+    kind: str,
+    intensity: str | None = None,
+) -> None:
+    last = st.session_state.get("last_result") or {}
+    result = last.get("result") or {}
+    remember_feedback(
+        {
+            "take_id": last.get("take_id"),
+            "kind": kind,
+            "confirmed_state": confirmed_state,
+            "predicted_state": result.get("state"),
+            "lead_state": result.get("lead_state"),
+            "held_for_confidence": result.get("held_for_confidence"),
+            "held_lead": next(
+                (
+                    str(cue).replace("model lead was ", "")
+                    for cue in (result.get("cues") or [])
+                    if str(cue).startswith("model lead was ")
+                ),
+                None,
+            ),
+            "intensity": intensity or result.get("intensity"),
+            "features": last.get("features") or {},
+        }
+    )
+
+
+def apply_confirmed_reading() -> None:
+    """Yes means the shown state was right, and that reading calibrates this person."""
+    last = st.session_state.get("last_result")
+    if not last or not last.get("features") or st.session_state.baseline is None:
+        return
+    result = last.get("result") or {}
+    confirmed = canonicalize_state(str(result.get("state") or "normal"))
+    features = last["features"]
+    notes: list[str] = ["confirmed reading used as calibration"]
+
+    if confirmed == "normal":
+        blended = blend_baseline(st.session_state.baseline, features, weight=0.12)
+        blended = remember_mic_volume(
+            blended,
+            features,
+            features.get("mic_id"),
+            features.get("mic_label"),
+            weight=0.12,
+        )
+        st.session_state.baseline = blended
+        notes.append("blended confirmed-normal take into personal baseline")
+        held_lead = next(
+            (
+                canonicalize_state(str(cue).replace("model lead was ", ""))
+                for cue in (result.get("cues") or [])
+                if str(cue).startswith("model lead was ")
+            ),
+            None,
+        )
+        if result.get("held_for_confidence") and held_lead and held_lead != "normal":
+            new_th, nudge_notes = nudge_thresholds_from_label(
+                st.session_state.thresholds,
+                expected="normal",
+                predicted=held_lead,
+                features=features,
+                baseline=baseline_for_mic(
+                    blended,
+                    features.get("mic_id"),
+                    features.get("mic_label"),
+                    take_volume=float(features.get("volume") or 0.0),
+                )[0],
+            )
+            st.session_state.thresholds = new_th
+            save_thresholds(new_th, bump=True)
+            notes.append(f"confirmed normal after the model held a {held_lead} lead")
+            notes.extend(nudge_notes)
+    else:
+        new_th, nudge_notes = nudge_thresholds_from_label(
+            st.session_state.thresholds,
+            expected=confirmed,
+            predicted=confirmed,
+            features=features,
+            baseline=baseline_for_mic(
+                st.session_state.baseline,
+                features.get("mic_id"),
+                features.get("mic_label"),
+                take_volume=float(features.get("volume") or 0.0),
+            )[0],
+        )
+        # A confirmed match does not change thresholds; it still counts as calibration.
+        notes.extend(nudge_notes)
+
+    _note_feedback_sample()
+    _remember_current_feedback(confirmed_state=confirmed, kind="confirmed")
+    last["calibration_notes"] = notes
+    last["feedback_calibrated"] = True
+    st.session_state.last_result = last
+
+
 def apply_take_correction(corrected_state: str) -> None:
     """Tester says the last take was actually `corrected_state`."""
     last = st.session_state.get("last_result")
@@ -565,7 +699,65 @@ def apply_take_correction(corrected_state: str) -> None:
     last["correction_applied"] = True
     last["corrected_state"] = corrected_state
     last["calibration_notes"] = notes
+    result = dict(last.get("result") or {})
+    if st.session_state.baseline is not None and last.get("features"):
+        result.update(
+            estimate_intensity(
+                last["features"],
+                st.session_state.baseline,
+                state=corrected_state,
+                transcript=last.get("transcript_snippet"),
+                scores=result.get("scores") if isinstance(result.get("scores"), dict) else {},
+                bias=load_intensity_bias(),
+            )
+        )
+        last["result"] = result
+    last["intensity_reviewed"] = False
     st.session_state.last_result = last
+    _note_feedback_sample()
+    _remember_current_feedback(confirmed_state=corrected_state, kind="corrected")
+
+
+def apply_intensity_feedback(*, confirmed: bool, corrected: str | None = None) -> None:
+    """Save whether the predicted level was right, and learn from a correction."""
+    last = st.session_state.get("last_result")
+    if not last or not last.get("take_id"):
+        return
+    result = last.get("result") or {}
+    predicted = str(result.get("intensity") or "none")
+    update_take_intensity(
+        str(last["take_id"]),
+        predicted=predicted,
+        corrected=corrected,
+        confirmed=confirmed,
+    )
+    if not confirmed and corrected and corrected != predicted:
+        save_intensity_bias(
+            nudge_intensity_bias(load_intensity_bias(), predicted, corrected)
+        )
+        result = dict(result)
+        result["intensity"] = corrected
+        result["intensity_label"] = (
+            "mild agitation" if corrected == "low" and result.get("state") == "normal" else (
+                "settled" if corrected == "none" else corrected
+            )
+        )
+        result["intensity_note"] = (
+            "mild agitation" if result["intensity_label"] == "mild agitation" else None
+        )
+        last["result"] = result
+        last["corrected_intensity"] = corrected
+    last["intensity_reviewed"] = True
+    last["intensity_confirmed"] = bool(confirmed)
+    st.session_state.last_result = last
+    result = last.get("result") or {}
+    _remember_current_feedback(
+        confirmed_state=canonicalize_state(
+            str(last.get("corrected_state") or result.get("state") or "normal")
+        ),
+        kind="intensity_confirmed" if confirmed else "intensity_corrected",
+        intensity=corrected or predicted,
+    )
 
 
 def switch_profile() -> None:
@@ -916,14 +1108,24 @@ def render_test_mode() -> None:
     last = st.session_state.last_result
     if last and last.get("result") and not last.get("labeled"):
         predicted = canonicalize_state(str(last["result"].get("state", "?")))
-        st.markdown(f"### Heard: {_format_state_label(str(predicted))}")
+        level = str((last["result"] or {}).get("intensity_label") or "")
+        heard = _format_state_label(str(predicted))
+        if level:
+            heard = f"{heard} · {level}"
+        st.markdown(f"### Heard: {heard}")
+        if (last["result"] or {}).get("directed_at_agent"):
+            st.caption("Aimed at the agent")
     shown = _shown_transcript(last) if last and not last.get("labeled") else ""
     if shown:
         st.caption(f"“{shown}”")
 
     # Feedback comes first after a take, before charts and debug detail.
     if last and not last.get("labeled"):
-        render_take_feedback_question(apply_correction=apply_take_correction)
+        render_take_feedback_question(
+            apply_correction=apply_take_correction,
+            apply_intensity=apply_intensity_feedback,
+            apply_confirmation=apply_confirmed_reading,
+        )
 
     render_live_monitor_fragment()
 

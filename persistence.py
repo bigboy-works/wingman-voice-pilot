@@ -19,6 +19,9 @@ BASELINE_PATH = LOGS_DIR / "baseline.json"
 HISTORY_PATH = LOGS_DIR / "history.json"
 CALIBRATION_PATH = LOGS_DIR / "calibration.json"
 THRESHOLDS_PATH = LOGS_DIR / "thresholds.json"
+INTENSITY_PATH = LOGS_DIR / "intensity.json"
+RECENT_FEEDBACK_PATH = LOGS_DIR / "recent_feedback.json"
+RECENT_FEEDBACK_LIMIT = 24
 
 
 def ensure_logs_dir() -> Path:
@@ -37,6 +40,7 @@ def set_profile_context(profile_id: str | None) -> Path | None:
     Call at the start of each app run after a profile is selected.
     """
     global _active_profile_id, BASELINE_PATH, HISTORY_PATH, CALIBRATION_PATH, THRESHOLDS_PATH
+    global INTENSITY_PATH, RECENT_FEEDBACK_PATH
     _active_profile_id = profile_id
     if not profile_id:
         # Safe fallback paths (unused until a profile is chosen).
@@ -45,6 +49,8 @@ def set_profile_context(profile_id: str | None) -> Path | None:
         HISTORY_PATH = LOGS_DIR / "_no_profile" / "history.json"
         CALIBRATION_PATH = LOGS_DIR / "_no_profile" / "calibration.json"
         THRESHOLDS_PATH = LOGS_DIR / "_no_profile" / "thresholds.json"
+        INTENSITY_PATH = LOGS_DIR / "_no_profile" / "intensity.json"
+        RECENT_FEEDBACK_PATH = LOGS_DIR / "_no_profile" / "recent_feedback.json"
         return None
     root = PROFILES_ROOT / profile_id
     root.mkdir(parents=True, exist_ok=True)
@@ -52,6 +58,8 @@ def set_profile_context(profile_id: str | None) -> Path | None:
     HISTORY_PATH = root / "history.json"
     CALIBRATION_PATH = root / "calibration.json"
     THRESHOLDS_PATH = root / "thresholds.json"
+    INTENSITY_PATH = root / "intensity.json"
+    RECENT_FEEDBACK_PATH = root / "recent_feedback.json"
     return root
 
 
@@ -144,6 +152,59 @@ def save_thresholds(thresholds: dict[str, float], *, bump: bool = True) -> Path:
     }
     _write_json(THRESHOLDS_PATH, payload)
     return THRESHOLDS_PATH
+
+
+def load_recent_feedback() -> list[dict[str, Any]]:
+    """Recent confirmed and corrected readings kept for this person's calibration."""
+    data = _read_json(RECENT_FEEDBACK_PATH, [])
+    return data if isinstance(data, list) else []
+
+
+def remember_feedback(event: dict[str, Any]) -> list[dict[str, Any]]:
+    """Keep the latest feedback events. Older ones fall off this short memory."""
+    rows = load_recent_feedback()
+    row = dict(event)
+    row["ts"] = _utc_now()
+    row["profile_id"] = _active_profile_id
+    features = row.get("features")
+    if isinstance(features, dict):
+        row["features"] = {
+            key: features.get(key)
+            for key in (
+                "rate",
+                "pitch",
+                "volume",
+                "pitch_stability",
+                "volume_spike",
+                "volume_fluctuation",
+            )
+            if key in features
+        }
+    rows.append(row)
+    rows = rows[-RECENT_FEEDBACK_LIMIT:]
+    _write_json(RECENT_FEEDBACK_PATH, rows)
+    return rows
+
+
+def load_intensity_bias() -> float:
+    """Personal offset learned from intensity corrections. Zero until someone corrects a level."""
+    data = _read_json(INTENSITY_PATH, None)
+    if not isinstance(data, dict):
+        return 0.0
+    try:
+        return float(data.get("bias") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def save_intensity_bias(bias: float) -> Path:
+    payload = {
+        "updated_at": _utc_now(),
+        "bias": round(float(bias), 4),
+        "profile_id": _active_profile_id,
+    }
+    _write_json(INTENSITY_PATH, payload)
+    return INTENSITY_PATH
 
 
 def load_thresholds() -> dict[str, float] | None:
@@ -270,6 +331,35 @@ def update_take_feedback(take_id: str, feedback: str) -> bool:
             row["user_feedback"] = feedback
     if cal:
         _write_json(CALIBRATION_PATH, cal[-200:])
+    return found
+
+
+def update_take_intensity(
+    take_id: str,
+    *,
+    predicted: str,
+    corrected: str | None = None,
+    confirmed: bool = False,
+) -> bool:
+    """Store whether the predicted intensity was right, and the corrected level."""
+    history = load_history()
+    found = False
+    for row in history:
+        if row.get("take_id") == take_id:
+            row["intensity_feedback"] = "correct" if confirmed else "corrected"
+            row["predicted_intensity"] = predicted
+            if corrected:
+                row["corrected_intensity"] = corrected
+            found = True
+            break
+    if found:
+        _write_json(HISTORY_PATH, history)
+        for row in history:
+            if row.get("take_id") == take_id:
+                cal = dict(row)
+                cal["event"] = "intensity_feedback"
+                append_calibration(cal)
+                break
     return found
 
 
