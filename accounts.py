@@ -15,6 +15,10 @@ def _accounts_path():
     return data_dir() / "access" / "accounts.json"
 
 
+def _links_path():
+    return data_dir() / "access" / "login_links.json"
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -92,6 +96,97 @@ def list_accounts() -> list[dict[str, Any]]:
                 "name": row.get("name") or "",
                 "created_at": row.get("created_at") or "",
                 "profile_id": row.get("profile_id") or "",
+            }
+        )
+    return rows
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.strip().encode("utf-8")).hexdigest()
+
+
+def _load_links() -> list[dict[str, Any]]:
+    data = read_json(_links_path(), {"links": []})
+    rows = data.get("links") if isinstance(data, dict) else []
+    return rows if isinstance(rows, list) else []
+
+
+def _save_links(rows: list[dict[str, Any]]) -> None:
+    write_json(_links_path(), {"links": rows, "updated_at": _utc_now()})
+
+
+def profile_id_for_name(name: str) -> str | None:
+    """Return the profile already tied to this name, if one exists."""
+    key = _name_key(name)
+    if not key:
+        return None
+    for row in _load():
+        if isinstance(row, dict) and row.get("name_key") == key and row.get("profile_id"):
+            return str(row["profile_id"])
+    for row in _load_links():
+        if isinstance(row, dict) and row.get("name_key") == key and row.get("profile_id"):
+            return str(row["profile_id"])
+    return None
+
+
+def create_login_link(name: str, profile_id: str) -> str:
+    """Create a personal login link and return the token once. Only the hash is stored."""
+    clean = " ".join(name.split()).strip()
+    if not clean:
+        raise ValueError("A name is required for a login link.")
+    token = secrets.token_urlsafe(24)
+    path = _links_path()
+    with file_lock(path):
+        rows = _load_links()
+        rows.append(
+            {
+                "name": clean,
+                "name_key": _name_key(clean),
+                "token_hash": _hash_token(token),
+                "profile_id": profile_id,
+                "created_at": _utc_now(),
+                "used_at": None,
+            }
+        )
+        _save_links(rows)
+    return token
+
+
+def redeem_login_link(token: str) -> dict[str, Any] | None:
+    """Open the profile bound to this personal link. Later uses return the same profile."""
+    clean = (token or "").strip()
+    if not clean:
+        return None
+    digest = _hash_token(clean)
+    path = _links_path()
+    with file_lock(path):
+        rows = _load_links()
+        for row in rows:
+            if not isinstance(row, dict) or row.get("token_hash") != digest:
+                continue
+            if not row.get("profile_id"):
+                return None
+            if not row.get("used_at"):
+                row["used_at"] = _utc_now()
+                _save_links(rows)
+            return {
+                "name": row.get("name") or "",
+                "profile_id": row.get("profile_id"),
+            }
+    return None
+
+
+def list_login_links() -> list[dict[str, Any]]:
+    rows = []
+    for row in _load_links():
+        if not isinstance(row, dict):
+            continue
+        rows.append(
+            {
+                "name": row.get("name") or "",
+                "profile_id": row.get("profile_id") or "",
+                "created_at": row.get("created_at") or "",
+                "status": "opened" if row.get("used_at") else "not opened yet",
             }
         )
     return rows

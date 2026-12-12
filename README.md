@@ -44,7 +44,7 @@ export WINGMAN_DATA_DIR="$PWD/logs"
 .venv/bin/streamlit run app.py --server.address=0.0.0.0
 ```
 
-`WINGMAN_DATA_DIR` should point at a disk that survives restarts. Hosted testing starts on a login screen. A friend creates an account with a name and password, and that account opens only their own profile. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
+`WINGMAN_DATA_DIR` should point at a disk that survives restarts. From Admin, create a personal login link for each friend and send it to them. Opening that link signs them in as that person, and the same link opens their profile again later. A friend can also create an account with a name and password on the login screen. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
 
 Local runs without `WINGMAN_HOSTED` still show the profile picker on this computer.
 
@@ -62,6 +62,7 @@ logs/profiles/
     intensity.json
     recent_feedback.json
   ../access/accounts.json    # login names and password hashes
+  ../access/login_links.json # personal login-link hashes, not the tokens
   ../access/invites.json     # invite hashes, not the codes
 ```
 

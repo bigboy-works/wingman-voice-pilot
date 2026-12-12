@@ -73,6 +73,26 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_new_account("Alex", "another-password")
 
+    def test_personal_login_link_opens_the_named_profile(self) -> None:
+        from accounts import create_login_link, list_login_links, profile_id_for_name, redeem_login_link
+        from profiles import create_profile
+
+        alex = create_profile("Alex")
+        token = create_login_link("Alex", alex["id"])
+        self.assertIsNone(redeem_login_link("not-a-link"))
+        opened = redeem_login_link(token)
+        self.assertIsNotNone(opened)
+        self.assertEqual(opened["profile_id"], alex["id"])
+        self.assertEqual(opened["name"], "Alex")
+        again = redeem_login_link(token)
+        self.assertEqual(again["profile_id"], alex["id"])
+        self.assertEqual(profile_id_for_name("alex"), alex["id"])
+        listed = list_login_links()
+        self.assertEqual(listed[0]["status"], "opened")
+        self.assertNotIn(token, str(listed))
+        stored = (Path(self._tmp.name) / "access" / "login_links.json").read_text(encoding="utf-8")
+        self.assertNotIn(token, stored)
+
     def test_two_profiles_keep_separate_baselines(self) -> None:
         from persistence import load_baseline, save_baseline, set_profile_context
         from profiles import create_profile

@@ -10,18 +10,19 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import pandas as pd
 import streamlit as st
 
-from accounts import list_accounts
+from accounts import create_login_link, list_accounts, list_login_links, profile_id_for_name
+from profiles import create_profile, get_profile, list_profiles
 from persistence import (
     compute_admin_aggregates,
     load_all_profiles_history,
     load_thresholds,
     set_profile_context,
 )
-from profiles import list_profiles
 from state_classifier import (
     DEFAULT_THRESHOLDS,
     FAMILY_RULES,
@@ -135,6 +136,27 @@ def _take_rows(history: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def _login_link_url(token: str) -> str:
+    base = ""
+    try:
+        base = str(st.context.url or "")
+    except Exception:
+        base = ""
+    if base:
+        parts = urlsplit(base)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", f"login={token}", ""))
+    headers = {}
+    try:
+        headers = dict(st.context.headers or {})
+    except Exception:
+        headers = {}
+    host = headers.get("Host") or headers.get("host") or ""
+    if host:
+        proto = headers.get("X-Forwarded-Proto") or headers.get("x-forwarded-proto") or "http"
+        return f"{proto}://{host}/?login={token}"
+    return f"?login={token}"
+
+
 def render_admin_view() -> None:
     """Full admin page body — only call when unlocked."""
     st.subheader("Admin insights", anchor=False)
@@ -142,6 +164,41 @@ def render_admin_view() -> None:
         "Telemetry across profiles in the persistence store. "
         "Features and feedback only — no raw audio."
     )
+    st.markdown("**Personal login links**")
+    st.caption("Send this link to one friend. Opening it signs them in as that person.")
+    with st.form("create_login_link"):
+        friend_name = st.text_input("Friend’s name", placeholder="e.g. Alex", max_chars=40)
+        made = st.form_submit_button(
+            "Create login link",
+            type="primary",
+            icon=":material/link:",
+        )
+    if made:
+        try:
+            clean = " ".join(friend_name.split()).strip()
+            if not clean:
+                raise ValueError("A name is required for a login link.")
+            existing = profile_id_for_name(clean)
+            if existing and get_profile(existing):
+                profile_id = existing
+            else:
+                profile_id = str(create_profile(clean)["id"])
+            token = create_login_link(clean, profile_id)
+            st.session_state.latest_login_link = _login_link_url(token)
+        except ValueError as exc:
+            st.error(str(exc), icon=":material/error:")
+    latest_link = st.session_state.get("latest_login_link")
+    if latest_link:
+        st.code(str(latest_link))
+        st.caption("Copy this link and send it to that friend. It is shown once.")
+    links = list_login_links()
+    if links:
+        st.dataframe(
+            links,
+            hide_index=True,
+            alt="Personal login links by friend, without the link tokens",
+        )
+
     st.markdown("**Tester accounts**")
     st.caption("Each account opens one profile. Passwords are stored only as hashes.")
     accounts = list_accounts()
