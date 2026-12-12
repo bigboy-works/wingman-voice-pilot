@@ -12,7 +12,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 ## Tester flow (profile-first)
 
-After sign-in, **Get started**, **Enroll**, and **Test** sit at the top of the page and again above the page content. Get started explains the steps and holds the first baseline recording. The sign-in screen names that first screen.
+**Get started**, **Enroll**, and **Test** sit at the top of the sign-in screen and at the top of the page after sign-in. Get started explains the steps and holds the first baseline recording. Enroll and Test ask you to sign in first.
 
 1. **Who’s testing?** — Pick an existing profile or create one with a first and last name.  
 2. **No baseline?** — Straight into enrollment. Each phrase shows **Speak: …** in large type (Neutral / Frustrated / Rushed) *before* you record.  

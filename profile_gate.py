@@ -80,9 +80,32 @@ def accept_login_link() -> None:
     _enter_profile(str(opened["profile_id"]), str(profile.get("name") or opened.get("name") or "Tester"))
 
 
+def render_gate_nav() -> None:
+    """Keep Get started, Enroll, and Test at the top of the sign-in screen."""
+    current = st.session_state.get("gate_page") or "Get started"
+    row = st.container(horizontal=True)
+    with row:
+        for label, icon in (
+            ("Get started", ":material/menu_book:"),
+            ("Enroll", ":material/school:"),
+            ("Test", ":material/graphic_eq:"),
+        ):
+            if st.button(
+                label,
+                icon=icon,
+                type="primary" if label == current else "secondary",
+                key=f"gate_nav_{label}",
+            ):
+                st.session_state.gate_page = label
+                st.rerun()
+    if current != "Get started":
+        st.info(f"Sign in to open {current}.", icon=":material/login:")
+
+
 def render_hosted_gate() -> None:
     """Login screen. A personal link signs the tester in as that person."""
     accept_login_link()
+    render_gate_nav()
     st.title("Wingman Voice Pilot", anchor=False)
     st.markdown("### Get started")
     st.write(

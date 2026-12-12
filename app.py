@@ -1216,6 +1216,11 @@ def _baseline_gate(next_step: str) -> bool:
 
 
 def get_started_page() -> None:
+    pending = st.session_state.pop("gate_page", None)
+    if pending == "Enroll" and _PAGES.get("enroll") is not None:
+        st.switch_page(_PAGES["enroll"])
+    if pending == "Test" and _PAGES.get("test") is not None:
+        st.switch_page(_PAGES["test"])
     render_sidebar()
     if _show_admin():
         st.title("Wingman Voice Pilot", anchor=False)
