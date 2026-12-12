@@ -186,6 +186,37 @@ def test_complaint_wording_is_not_sad_when_delivery_is_low() -> None:
         assert result["state"] != "sad"
 
 
+def test_words_are_reported_as_family_indicators() -> None:
+    feats = {
+        "rate": 180.66,
+        "pitch": 76.88,
+        "volume": 0.0174,
+        "pitch_stability": 0.1345,
+        "volume_spike": 5.284,
+        "volume_fluctuation": 1.3367,
+    }
+    baseline = {
+        "rate": 243.82,
+        "pitch": 157.7,
+        "volume": 0.03158,
+        "pitch_stability": 0.6677,
+        "volume_spike": 11.4,
+        "volume_fluctuation": 1.674,
+        "sample_count": 3.0,
+    }
+    result = classify_state(
+        feats,
+        baseline,
+        TH,
+        transcript="I'm sick of you getting this wrong",
+        scenario="test",
+    )
+    indicators = result.get("word_indicators") or []
+    assert indicators, "expected word indicators"
+    assert any(row.get("indicates") == "frustrated" for row in indicators), indicators
+    assert any("sick of" in str(row.get("words") or "") for row in indicators), indicators
+
+
 def test_low_mood_without_complaint_stays_sad() -> None:
     feats = {
         "rate": 100.0,
@@ -408,6 +439,7 @@ def main() -> None:
         test_live_scenario_is_warmer_than_test,
         test_irritated_keyword_emits_frustrated,
         test_complaint_wording_is_not_sad_when_delivery_is_low,
+        test_words_are_reported_as_family_indicators,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]

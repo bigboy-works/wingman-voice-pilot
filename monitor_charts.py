@@ -421,6 +421,30 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
                     "share": st.column_config.NumberColumn("Share", format="percent"),
                 },
             )
+        indicators = result.get("word_indicators") or []
+        if indicators:
+            st.dataframe(
+                pd.DataFrame(
+                    [
+                        {
+                            "words": row.get("words"),
+                            "indicates": str(row.get("indicates") or "").replace("_", " "),
+                            "category": row.get("category"),
+                            "agrees": "yes" if row.get("agrees") else "no",
+                        }
+                        for row in indicators
+                        if isinstance(row, dict)
+                    ]
+                ),
+                hide_index=True,
+                alt="Words on this take and the family each one indicates",
+                column_config={
+                    "words": "Word indicators",
+                    "indicates": "Indicates",
+                    "category": "Category",
+                    "agrees": "Agrees with delivery",
+                },
+            )
         cues = result.get("cues") or []
         if cues:
             st.caption("Cues · " + " · ".join(str(c) for c in cues))

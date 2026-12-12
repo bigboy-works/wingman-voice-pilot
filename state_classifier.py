@@ -567,6 +567,44 @@ def _category_agrees(family: str, acoustic: dict[str, Any]) -> bool:
     return False
 
 
+def collect_word_indicators(
+    transcript: str | None,
+    acoustic: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Words on this take indicate a family. Delivery still shapes the decision."""
+    classified = classify_transcript_categories(transcript)
+    acoustic = acoustic or {}
+    rows: list[dict[str, Any]] = []
+    for name, hits in (classified.get("matches") or {}).items():
+        spec = LEXICAL_CATEGORIES.get(name)
+        if not spec or not hits:
+            continue
+        family = str(spec["family"])
+        if name == "uneasy_hedge" and not acoustic.get("uneasy"):
+            family = "open_ended"
+        if (
+            name == "open_exploration"
+            and acoustic.get("uneasy")
+            and not classified.get("question")
+        ):
+            family = "nervous"
+        agrees = False
+        if acoustic:
+            try:
+                agrees = _category_agrees(family, acoustic)
+            except (KeyError, TypeError, ValueError):
+                agrees = False
+        rows.append(
+            {
+                "words": ", ".join(str(hit) for hit in hits[:4]),
+                "category": str(spec["label"]),
+                "indicates": family,
+                "agrees": bool(agrees),
+            }
+        )
+    return rows
+
+
 def apply_lexical_cues(
     scores: dict[str, float],
     cues: dict[str, list[str]],
@@ -865,6 +903,20 @@ def classify_state(
             "score": 0.0,
             "deviations": percent_deviations(features, baseline),
             "cues": ["within personal baseline band"],
+            "word_indicators": collect_word_indicators(
+                transcript,
+                {
+                    "r": r,
+                    "p": p,
+                    "v": v,
+                    "distance": distance,
+                    "high_arousal": False,
+                    "uneasy": False,
+                    "spike_delta": spike_delta,
+                    "stab_delta": stab_delta,
+                    "fluc_delta": fluc_delta,
+                },
+            ),
             "scores": quiet_scores,
             "scenario": scenario,
             "temperature": temp,
@@ -1072,22 +1124,24 @@ def classify_state(
         scores["open_ended"] += 0.12
         cues["open_ended"].append("unhurried pace")
 
+    lexical_acoustic = {
+        "r": r,
+        "p": p,
+        "v": v,
+        "distance": distance,
+        "high_arousal": high_arousal,
+        "uneasy": uneasy,
+        "spike_delta": spike_delta,
+        "stab_delta": stab_delta,
+        "fluc_delta": fluc_delta,
+    }
     apply_lexical_cues(
         scores,
         cues,
         transcript,
-        {
-            "r": r,
-            "p": p,
-            "v": v,
-            "distance": distance,
-            "high_arousal": high_arousal,
-            "uneasy": uneasy,
-            "spike_delta": spike_delta,
-            "stab_delta": stab_delta,
-            "fluc_delta": fluc_delta,
-        },
+        lexical_acoustic,
     )
+    indicators = collect_word_indicators(transcript, lexical_acoustic)
 
     ranked = sorted(
         ((name, sc) for name, sc in scores.items() if name != "normal"),
@@ -1220,6 +1274,7 @@ def classify_state(
         "score": round(float(score), 2),
         "deviations": percent_deviations(features, baseline),
         "cues": matched,
+        "word_indicators": indicators,
         "scores": {k: round(v, 2) for k, v in scores.items()},
         "scenario": scenario,
         "temperature": temp,

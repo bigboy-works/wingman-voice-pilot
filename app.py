@@ -396,6 +396,7 @@ def process_clip(
         "mic_label": mic_label,
         "mic_id": mic_id,
         "mic_ready": mic_ready,
+        "word_indicators": result.get("word_indicators") or [],
     }
     if labeled:
         extra["intentional_label"] = True
