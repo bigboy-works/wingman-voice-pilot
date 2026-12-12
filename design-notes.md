@@ -24,6 +24,7 @@
 - Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped); earlier takes in a summary expander
 - Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators
 - Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
-- Take correction: “That was normal” blends baseline; other states labeled-calibrate
+- After a Test take, ask “Did I hear that right?” Yes saves the feedback. No asks what the take actually was. “That was normal” blends baseline; other states labeled-calibrate.
+- Praise phrases, such as "well done" and "really like", indicate happy even when delivery is quiet or low. Isolated positive words still do not override a clear low-mood delivery.
 - Temperature by scenario (`test`, `live`, `enroll`, `enrollment`) cools as baseline sample count grows. Warmer decisions need a clearer lead. The monitor panel **What the model is doing** shows temperature, confidence, scores, shares, and cues.
 - Mean volume is compared with the active microphone’s own baseline. The browser track label and device id identify the mic. Pitch and rate stay on the person’s baseline. Spike and fluctuation stay within-take measures. A microphone with no volume baseline yet holds mean volume steady, lowers confidence, and asks for a normal take. The debug panel shows the microphone name.

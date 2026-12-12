@@ -9,7 +9,7 @@ import streamlit as st
 
 from admin_view import render_admin_gate_controls, render_admin_view, sync_admin_gate_from_query
 from enrollment import empty_enrollment_state, phrase_count, render_enrollment_wizard
-from feedback_ui import render_feedback_prompt, render_take_correction
+from feedback_ui import render_feedback_prompt, render_take_feedback_question
 from monitor_charts import render_monitor
 from persistence import (
     clear_baseline,
@@ -897,7 +897,7 @@ def render_test_mode() -> None:
 
     # Corrections belong on blind test takes — not on intentional enroll takes.
     if last and not last.get("labeled"):
-        render_take_correction(apply_correction=apply_take_correction)
+        render_take_feedback_question(apply_correction=apply_take_correction)
 
 
 def render_live() -> None:

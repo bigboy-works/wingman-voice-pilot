@@ -217,6 +217,37 @@ def test_words_are_reported_as_family_indicators() -> None:
     assert any("sick of" in str(row.get("words") or "") for row in indicators), indicators
 
 
+def test_praise_wording_is_not_sad_when_delivery_is_low() -> None:
+    """Praise phrases stay happy even when pitch, volume, and rate are down."""
+    feats = {
+        "rate": 191.66,
+        "pitch": 79.29,
+        "volume": 0.01358,
+        "pitch_stability": 0.1402,
+        "volume_spike": 9.198,
+        "volume_fluctuation": 1.3981,
+    }
+    baseline = {
+        "rate": 243.82,
+        "pitch": 157.7,
+        "volume": 0.03158,
+        "pitch_stability": 0.6677,
+        "volume_spike": 11.4,
+        "volume_fluctuation": 1.674,
+        "sample_count": 3.0,
+    }
+    result = classify_state(
+        feats,
+        baseline,
+        TH,
+        transcript="Well done on that last round I really like how you are responding to my questions",
+        scenario="test",
+    )
+    assert result["state"] == "happy", f"expected happy, got {result['state']} {result['scores']}"
+    indicators = result.get("word_indicators") or []
+    assert any(row.get("indicates") == "happy" for row in indicators), indicators
+
+
 def test_low_mood_without_complaint_stays_sad() -> None:
     feats = {
         "rate": 100.0,
@@ -440,6 +471,7 @@ def main() -> None:
         test_irritated_keyword_emits_frustrated,
         test_complaint_wording_is_not_sad_when_delivery_is_low,
         test_words_are_reported_as_family_indicators,
+        test_praise_wording_is_not_sad_when_delivery_is_low,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]

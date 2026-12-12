@@ -87,6 +87,58 @@ def render_feedback_prompt() -> None:
         st.rerun()
 
 
+def render_take_feedback_question(
+    *,
+    apply_correction: Callable[[str], None],
+) -> None:
+    """Ask whether the predicted state was right, then take the correction."""
+    last = st.session_state.get("last_result")
+    if not last or not last.get("take_id"):
+        return
+    if last.get("correction_applied"):
+        render_take_correction(apply_correction=apply_correction)
+        return
+    if last.get("feedback_confirmed"):
+        st.success(
+            "Feedback saved: that reading was right.",
+            icon=":material/verified:",
+        )
+        return
+    if st.session_state.get("is_recording"):
+        return
+    if last.get("feedback_rejected"):
+        render_take_correction(apply_correction=apply_correction)
+        return
+
+    predicted = canonicalize_state(
+        str((last.get("result") or {}).get("state") or "normal")
+    )
+    take_id = str(last["take_id"])
+    with st.container(border=True):
+        st.markdown("**Did I hear that right?**")
+        st.caption(f"I heard **{predicted.replace('_', ' ')}**. Your feedback teaches the next takes.")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            yes = st.button(
+                "Yes, that was right",
+                icon=":material/thumb_up:",
+                type="primary",
+                key=f"heard_yes_{take_id}",
+            )
+            no = st.button(
+                "No, ask me what it was",
+                icon=":material/thumb_down:",
+                key=f"heard_no_{take_id}",
+            )
+    if yes:
+        update_take_feedback(take_id, "correct")
+        last["feedback_confirmed"] = True
+        st.rerun()
+    elif no:
+        update_take_feedback(take_id, "incorrect")
+        last["feedback_rejected"] = True
+        st.rerun()
+
+
 def render_take_correction(
     *,
     apply_correction: Callable[[str], None],

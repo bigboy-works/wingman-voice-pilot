@@ -222,6 +222,11 @@ LEXICAL_CATEGORIES: dict[str, dict[str, Any]] = {
             "love this",
             "thank you",
             "thanks so much",
+            "really like",
+            "i really like",
+            "i like how",
+            "good work",
+            "nice work",
         ),
         "tokens": (
             "happy",
@@ -702,6 +707,20 @@ def apply_lexical_cues(
             "important complaint wording"
         )
         matched_notes.append("important complaint wording")
+
+    # Praise phrases indicate a positive reading even when the voice is quiet.
+    praise_hits = matches.get("positive_reinforcing_upbeat") or []
+    praise_phrases = set(LEXICAL_CATEGORIES["positive_reinforcing_upbeat"]["phrases"])
+    if (
+        any(hit in praise_phrases for hit in praise_hits)
+        and not hurt_hits
+        and not any(hit in friction_phrases for hit in friction_hits)
+    ):
+        scores["happy"] = float(scores.get("happy") or 0.0) + 1.35
+        scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
+        scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
+        cues.setdefault("happy", []).append("important praise wording")
+        matched_notes.append("important praise wording")
     return matched_notes
 
 
