@@ -10,7 +10,7 @@ import streamlit as st
 from admin_view import render_admin_gate_controls, render_admin_view, sync_admin_gate_from_query
 from enrollment import empty_enrollment_state, phrase_count, render_enrollment_wizard
 from feedback_ui import render_feedback_prompt, render_take_feedback_question
-from monitor_charts import render_monitor
+from monitor_charts import render_monitor, render_take_history
 from persistence import (
     clear_baseline,
     get_threshold_version,
@@ -658,6 +658,8 @@ def render_sidebar() -> None:
                 )
                 if data is not None:
                     st.session_state.pending_test_clip = data
+
+            render_take_history()
 
         if st.button(
             "Switch profile",
