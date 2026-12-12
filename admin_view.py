@@ -22,7 +22,6 @@ from persistence import (
     set_profile_context,
 )
 from profiles import list_profiles
-from store import hosted_mode
 from state_classifier import (
     DEFAULT_THRESHOLDS,
     FAMILY_RULES,
@@ -39,18 +38,11 @@ DEFAULT_ADMIN_PASSWORD = "wingman"
 
 
 def admin_password() -> str:
-    configured = os.environ.get("WINGMAN_ADMIN_PASSWORD")
-    if configured:
-        return configured
-    if hosted_mode():
-        return ""
-    return DEFAULT_ADMIN_PASSWORD
+    return os.environ.get("WINGMAN_ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD)
 
 
 def sync_admin_gate_from_query() -> None:
     """Honor ?admin=1 / ?admin=true without storing the password in the URL."""
-    if hosted_mode():
-        return
     raw = st.query_params.get("admin")
     if raw is None:
         return
@@ -89,16 +81,11 @@ def render_admin_gate_controls() -> None:
             pwd = st.text_input(
                 "Admin password",
                 type="password",
-                help=(
-                    "Set WINGMAN_ADMIN_PASSWORD before hosting."
-                    if hosted_mode()
-                    else "Local gate only. Default: wingman. Or open with ?admin=1"
-                ),
+                help="Default: wingman. Or open with ?admin=1",
             )
             submitted = st.form_submit_button("Unlock admin", width="stretch")
         if submitted:
-            expected = admin_password()
-            if expected and pwd == expected:
+            if pwd == admin_password():
                 st.session_state.admin_unlocked = True
                 st.rerun()
             else:

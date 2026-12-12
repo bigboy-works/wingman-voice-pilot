@@ -40,7 +40,6 @@ The Streamlit process is the server. Profile files are the persistence backend.
 
 ```bash
 export WINGMAN_HOSTED=1
-export WINGMAN_ADMIN_PASSWORD='choose-a-password'
 export WINGMAN_DATA_DIR="$PWD/logs"
 .venv/bin/python access.py "Alex"
 .venv/bin/streamlit run app.py --server.address=0.0.0.0
@@ -70,7 +69,7 @@ Switching profile switches this folder context. No raw audio stored.
 
 ## Admin (local)
 
-- `?admin=1` or sidebar password `wingman` (`WINGMAN_ADMIN_PASSWORD` to override)  
+- `?admin=1` or sidebar password `wingman` (`WINGMAN_ADMIN_PASSWORD` to override). This is a convenience gate for the owner, not a secret store.  
 - View → **admin**: all profiles, hit rates, **Detection parameters** (per-family gates and thresholds), take browser, per-take JSON  
 
 ## Architecture
