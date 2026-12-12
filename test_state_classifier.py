@@ -353,6 +353,45 @@ def test_clear_word_indicators_outrank_disagreeing_delivery() -> None:
     assert "words take precedence" in (happy_on_low.get("cues") or [])
 
 
+def test_ordinary_speech_on_a_low_delivery_stays_normal() -> None:
+    """A normal voice with ordinary words should not polarize to sad."""
+    feats = {
+        "rate": 176.37,
+        "pitch": 84.54,
+        "volume": 0.02158,
+        "pitch_stability": 0.1562,
+        "volume_spike": 5.626,
+        "volume_fluctuation": 1.3259,
+    }
+    baseline = {
+        "rate": 243.82,
+        "pitch": 157.7,
+        "volume": 0.03158,
+        "pitch_stability": 0.6677,
+        "volume_spike": 11.4,
+        "volume_fluctuation": 1.674,
+        "sample_count": 3.0,
+    }
+    result = classify_state(
+        feats,
+        baseline,
+        TH,
+        transcript="Okay so this is a test to see how I'm feeling",
+        scenario="test",
+    )
+    assert result["state"] == "normal", f"expected normal, got {result['state']} {result['scores']}"
+    assert result["state"] != "sad"
+
+
+def test_octave_shifted_pitch_is_not_a_large_drop() -> None:
+    from state_classifier import aligned_pitch, percent_deviations
+
+    assert aligned_pitch(84.54, 157.7) == 169.08
+    assert aligned_pitch(130.0, 180.0) == 130.0
+    shifted = percent_deviations({"pitch": 84.54, "rate": 176.37, "volume": 0.02158}, {"pitch": 157.7, "rate": 243.82, "volume": 0.03158})
+    assert abs(shifted["pitch_pct"]) < 15, shifted
+
+
 def test_low_mood_without_complaint_stays_sad() -> None:
     feats = {
         "rate": 100.0,
@@ -582,6 +621,8 @@ def main() -> None:
         test_request_like_is_not_treated_as_praise,
         test_full_transcript_is_kept_past_the_old_snippet_cut,
         test_clear_word_indicators_outrank_disagreeing_delivery,
+        test_ordinary_speech_on_a_low_delivery_stays_normal,
+        test_octave_shifted_pitch_is_not_a_large_drop,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]

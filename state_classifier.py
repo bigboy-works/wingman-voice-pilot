@@ -1028,6 +1028,24 @@ def detection_parameter_rows(
     return rows
 
 
+def aligned_pitch(pitch: float, baseline_pitch: float) -> float:
+    """
+    Fold an octave-shifted pitch track back toward the baseline.
+
+    Pitch tracking sometimes reports half or double the spoken pitch. A take
+    near half or double the baseline is compared at the matching octave, so
+    ordinary speech is not read as a large pitch drop.
+    """
+    if pitch <= 60.0 or baseline_pitch <= 0.0:
+        return pitch
+    ratio = pitch / baseline_pitch
+    if 0.42 <= ratio <= 0.58:
+        return pitch * 2.0
+    if 1.70 <= ratio <= 2.30:
+        return pitch / 2.0
+    return pitch
+
+
 def percent_deviations(
     features: dict[str, Any],
     baseline: dict[str, Any],
@@ -1037,6 +1055,8 @@ def percent_deviations(
     def _pct(key: str) -> float:
         base = float(baseline.get(key) or 0.0)
         val = float(features.get(key) or 0.0)
+        if key == "pitch":
+            val = aligned_pitch(val, base)
         if abs(base) < 1e-9:
             return 0.0
         return round(100.0 * (val - base) / abs(base), 1)
@@ -1051,6 +1071,8 @@ def percent_deviations(
 def _delta(features: dict[str, Any], baseline: dict[str, Any], key: str) -> float:
     base = float(baseline.get(key) or 0.0)
     val = float(features.get(key) or 0.0)
+    if key == "pitch":
+        val = aligned_pitch(val, base)
     if abs(base) < 1e-9:
         return 0.0
     return (val - base) / abs(base)
@@ -1541,6 +1563,21 @@ def classify_state(
             score = float(scores.get(word_family) or score)
         elif "words take precedence" not in matched:
             matched = ["words take precedence", *matched]
+
+    # Ordinary speech should not polarize to sad or fatigued from delivery alone.
+    # Hurt or low-mood wording still keeps sad. Fatigue wording still keeps fatigued.
+    # A bare list of positive adjectives on a clear low delivery can stay sad.
+    spoken = " ".join(_token_list(transcript))
+    if spoken and word_family not in ("sad", "fatigued"):
+        bare_positive = _positive_list_only(_token_list(transcript))
+        if state == "sad" and not bare_positive:
+            state = "normal"
+            matched = ["ordinary wording — delivery alone is not sad"]
+            score = 0.0
+        elif state == "fatigued" and word_family != "fatigued":
+            state = "normal"
+            matched = ["ordinary wording — delivery alone is not fatigued"]
+            score = 0.0
 
     state = canonicalize_state(state)
     if state not in STATES:

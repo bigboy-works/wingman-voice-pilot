@@ -20,7 +20,8 @@
 - Happy vs sad polarity: bright pitch/volume/rate → happy; low pitch + soft + slow (+ flat/withdrawn) → sad (failed F0 ≠ sad)
 - Enroll UI: primary badge = tapped label; Test UI: primary = model guess
 - Compact category maps (`LEXICAL_CATEGORIES`) classify Whisper text on the current take only. Words are primary. Delivery is secondary and decides the family when the words are not a clear indicator. Aligns loosely with known prosody correlates (higher F0/energy ↔ high-arousal positive; lower F0/energy/rate ↔ sad) — heuristic, not a trained SER model
-- Post-baseline primary modes: Enroll | Test (segmented_control). Enroll = equal-grid pills + human notes; Test = soundbite + correction
+- Post-baseline primary modes: Enroll | Test, chosen in the sidebar. Enroll = equal-grid pills + human notes; Test = soundbite + correction
+- Ordinary speech stays normal. A pitch track near half or double the baseline is compared at the matching octave, so ordinary speech is not read as a large pitch drop. Delivery alone does not label ordinary wording as sad or fatigued. Hurt or low-mood wording still keeps sad. Fatigue wording still keeps fatigued.
 - Live monitor ECG chart: Rate/Pitch/Volume % vs baseline (symbols visible on sparse takes)
 - Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped); earlier takes in a summary expander
 - Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators

@@ -621,6 +621,22 @@ def render_sidebar() -> None:
                 f"Phrase {min(idx + 1, phrase_count())} of {phrase_count()}"
             )
 
+        if st.session_state.phase != "enrollment":
+            mode = st.segmented_control(
+                "Mode",
+                options=["Enroll", "Test"],
+                default=st.session_state.get("work_mode") or "Test",
+                key="work_mode_control",
+                width="stretch",
+                help="Enroll teaches a labeled state. Test records a soundbite to score.",
+            )
+            if mode:
+                if mode != st.session_state.get("work_mode"):
+                    st.session_state.live_preview = None
+                    st.session_state.live_preview_source = None
+                    st.session_state.is_recording = False
+                st.session_state.work_mode = mode
+
         if st.button(
             "Switch profile",
             icon=":material/group:",
@@ -906,23 +922,7 @@ def render_test_mode() -> None:
 
 
 def render_live() -> None:
-    """Post-baseline shell: Enroll vs Test as equal primary modes."""
-    mode = st.segmented_control(
-        "Mode",
-        options=["Enroll", "Test"],
-        default=st.session_state.get("work_mode") or "Test",
-        key="work_mode_control",
-        label_visibility="collapsed",
-        width="stretch",
-        help="Enroll teaches a labeled state. Test records a soundbite to score.",
-    )
-    if mode:
-        if mode != st.session_state.get("work_mode"):
-            st.session_state.live_preview = None
-            st.session_state.live_preview_source = None
-            st.session_state.is_recording = False
-        st.session_state.work_mode = mode
-
+    """Post-baseline shell: Enroll vs Test, chosen in the sidebar."""
     active = st.session_state.get("work_mode") or "Test"
     if active == "Enroll":
         render_enroll_mode()
