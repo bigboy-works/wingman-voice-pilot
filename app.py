@@ -45,6 +45,7 @@ from voice_features import blend_baseline, extract_feature_timeseries, extract_f
 from whisper_transcribe import (
     DEFAULT_MODEL,
     clean_timed_words,
+    fullest_transcript,
     whisper_available,
     words_to_phrase,
 )
@@ -196,8 +197,9 @@ def init_state() -> None:
                 raw_words = row.get("words") or []
                 # Re-normalize any older smashed tokens stored in history.
                 words = clean_timed_words(raw_words) if raw_words else []
-                transcript = words_to_phrase(words) or (
-                    row.get("transcript_snippet") or ""
+                transcript = fullest_transcript(
+                    row.get("transcript_snippet") or "",
+                    words,
                 )
                 st.session_state.trace.append(
                     {
@@ -250,8 +252,11 @@ def extract_and_optional_transcribe(
     transcript_info = maybe_transcribe(audio_bytes)
     transcript = (transcript_info or {}).get("text")
     features = extract_features(audio_bytes, transcript=transcript)
-    snippet = (transcript_info or {}).get("snippet") or None
     words = list((transcript_info or {}).get("words") or [])
+    snippet = fullest_transcript(
+        (transcript_info or {}).get("snippet") or transcript,
+        words,
+    ) or None
     return features, snippet, words
 
 
@@ -723,6 +728,16 @@ def _render_new_mic_note() -> None:
     )
 
 
+def _shown_transcript(last: dict[str, Any] | None) -> str:
+    """Full take wording for the caption. Captions wrap, so the text can stay complete."""
+    if not last:
+        return ""
+    return fullest_transcript(
+        last.get("transcript_snippet") or "",
+        list(last.get("words") or []),
+    )
+
+
 def _format_state_label(state: str) -> str:
     if str(state) == "open_ended":
         return "Open-ended"
@@ -859,8 +874,9 @@ def render_enroll_mode() -> None:
             st.caption(
                 f"Model agreed: **{_format_state_label(str(predicted))}**."
             )
-    if last and last.get("transcript_snippet"):
-        st.caption(f"Words: “{last['transcript_snippet'][:80]}”")
+    shown = _shown_transcript(last)
+    if shown:
+        st.caption(f"Words: “{shown}”")
 
 
 def render_test_mode() -> None:
@@ -892,8 +908,9 @@ def render_test_mode() -> None:
     if last and last.get("result"):
         predicted = canonicalize_state(str(last["result"].get("state", "?")))
         st.markdown(f"### Model heard: {_format_state_label(str(predicted))}")
-    if last and last.get("transcript_snippet"):
-        st.caption(f"Words: “{last['transcript_snippet'][:80]}”")
+    shown = _shown_transcript(last)
+    if shown:
+        st.caption(f"Words: “{shown}”")
 
     # Corrections belong on blind test takes — not on intentional enroll takes.
     if last and not last.get("labeled"):

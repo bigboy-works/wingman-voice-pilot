@@ -464,6 +464,112 @@ LEXICAL_STRONG_TOKENS: dict[str, frozenset[str]] = {
     if spec["strong"]
 }
 
+# Words that can appear in a bare positive list. A list of these is not clear intent.
+_POSITIVE_LIST_WORDS = frozenset(
+    {
+        "great",
+        "wonderful",
+        "awesome",
+        "perfect",
+        "excellent",
+        "amazing",
+        "fantastic",
+        "brilliant",
+        "nice",
+        "good",
+        "cool",
+        "fun",
+        "funny",
+        "happy",
+        "glad",
+        "joy",
+        "joyful",
+        "yay",
+        "smile",
+        "smiling",
+        "delight",
+        "delighted",
+        "pleased",
+        "excited",
+        "exciting",
+        "playful",
+        "so",
+        "very",
+        "really",
+        "quite",
+        "too",
+        "and",
+        "the",
+        "a",
+        "an",
+    }
+)
+_POSITIVE_EVAL_WORDS = frozenset(
+    {
+        "amazing",
+        "fantastic",
+        "brilliant",
+        "nice",
+        "good",
+        "cool",
+        "great",
+        "wonderful",
+        "awesome",
+        "perfect",
+        "excellent",
+        "proud",
+        "love",
+        "loved",
+        "like",
+        "liked",
+        "appreciate",
+        "appreciated",
+        "thanks",
+        "thank",
+        "grateful",
+    }
+)
+_INTENT_FILLERS = frozenset(
+    {
+        "so",
+        "very",
+        "really",
+        "quite",
+        "too",
+        "and",
+        "the",
+        "a",
+        "an",
+        "of",
+        "to",
+        "for",
+        "on",
+        "in",
+        "at",
+        "with",
+        "my",
+        "your",
+        "our",
+        "that",
+        "this",
+        "it",
+        "it's",
+        "i",
+        "i'm",
+        "im",
+        "you",
+        "you're",
+        "was",
+        "is",
+        "are",
+        "were",
+        "be",
+        "been",
+        "how",
+        "what",
+    }
+)
+
 LEXICAL_BOOST_PER_HIT = 0.32
 LEXICAL_CAP = 0.70
 LEXICAL_STRONG_BOOST = 1.05
@@ -539,6 +645,93 @@ def classify_transcript_categories(transcript: str | None) -> dict[str, Any]:
     }
 
 
+def _hurt_wording(transcript: str | None, matches: dict[str, list[str]] | None = None) -> bool:
+    classified_matches = matches
+    if classified_matches is None:
+        classified_matches = classify_transcript_categories(transcript).get("matches") or {}
+    return bool(classified_matches.get("hurt_low"))
+
+
+def _positive_list_only(tokens: list[str]) -> bool:
+    """True when the utterance is only positive adjectives, as in 'great wonderful awesome'."""
+    content = [tok for tok in tokens if tok not in {"and", "the", "a", "an"}]
+    return bool(content) and all(tok in _POSITIVE_LIST_WORDS for tok in content)
+
+
+def clear_intent_family(transcript: str | None) -> str | None:
+    """
+    Family named by clear intent wording.
+
+    Phrase hits, a named state, and evaluative sentences count. A bare list of
+    positive adjectives does not. Hurt or low-mood wording keeps a low take on sad.
+    """
+    tokens = _token_list(transcript)
+    if not tokens:
+        return None
+    text = " ".join(tokens)
+    classified = classify_transcript_categories(transcript)
+    matches: dict[str, list[str]] = classified.get("matches") or {}
+    if _hurt_wording(transcript, matches):
+        return None
+
+    friction_hits = matches.get("friction_complaint") or []
+    friction_phrases = set(LEXICAL_CATEGORIES["friction_complaint"]["phrases"])
+    friction_strong = set(LEXICAL_CATEGORIES["friction_complaint"]["strong"])
+    complaint_frame = bool(
+        re.search(
+            r"\b(stuck|hate|hated|useless|ridiculous|tired of|fed up|"
+            r"sick of|not working|doesn't work|does not work|need to stop|"
+            r"stop telling|stop doing|keep getting|getting this wrong|"
+            r"getting it wrong|got this wrong|still wrong|that's wrong|"
+            r"that is wrong|doing it wrong)\b",
+            text,
+        )
+    )
+    if (
+        any(hit in friction_phrases for hit in friction_hits)
+        or bool(set(friction_hits) & friction_strong)
+        or complaint_frame
+        or "frustrated" in tokens
+        or "annoyed" in tokens
+        or "irritated" in tokens
+    ):
+        return "frustrated"
+
+    positive_hits = matches.get("positive_reinforcing_upbeat") or []
+    positive_phrases = set(LEXICAL_CATEGORIES["positive_reinforcing_upbeat"]["phrases"])
+    positive_strong = set(LEXICAL_CATEGORIES["positive_reinforcing_upbeat"]["strong"])
+    request_like = bool(re.search(r"\b(would like|i'd like|id like|like to)\b", text))
+    preference = bool(
+        re.search(
+            r"\b(i|we)\s+(really\s+|so\s+)?(like|love|appreciate|enjoy|adore)\b",
+            text,
+        )
+    ) and not request_like
+    thanks = bool(re.search(r"\b(thank you|thanks|grateful|proud of|pleased with|happy with|glad you|glad that)\b", text))
+    praise_noun = bool(
+        re.search(
+            r"\b(good|great|nice|excellent|fantastic|amazing|wonderful|awesome)\s+(job|work|round|one)\b",
+            text,
+        )
+    )
+    eval_in_sentence = False
+    if not _positive_list_only(tokens) and not request_like:
+        eval_words = [tok for tok in tokens if tok in _POSITIVE_EVAL_WORDS or tok in positive_strong]
+        framed = any(tok not in _POSITIVE_LIST_WORDS for tok in tokens)
+        if eval_words and framed and len(tokens) >= 3:
+            eval_in_sentence = True
+    if (
+        any(hit in positive_phrases for hit in positive_hits)
+        or bool(set(positive_hits) & positive_strong)
+        or preference
+        or thanks
+        or praise_noun
+        or eval_in_sentence
+    ):
+        return "happy"
+    return None
+
+
 def relative_distance_from_baseline(r: float, p: float, v: float) -> float:
     """Mean absolute fractional distance of rate, pitch, and volume from baseline."""
     return (abs(r) + abs(p) + abs(v)) / 3.0
@@ -604,6 +797,26 @@ def collect_word_indicators(
                 "words": ", ".join(str(hit) for hit in hits[:4]),
                 "category": str(spec["label"]),
                 "indicates": family,
+                "agrees": bool(agrees),
+            }
+        )
+    intent = clear_intent_family(transcript)
+    if intent and not any(row.get("indicates") == intent for row in rows):
+        agrees = False
+        if acoustic:
+            try:
+                agrees = _category_agrees(intent, acoustic)
+            except (KeyError, TypeError, ValueError):
+                agrees = False
+        rows.append(
+            {
+                "words": "clear intent wording",
+                "category": (
+                    "positive reinforcing and upbeat"
+                    if intent == "happy"
+                    else "friction or complaint"
+                ),
+                "indicates": intent,
                 "agrees": bool(agrees),
             }
         )
@@ -694,33 +907,25 @@ def apply_lexical_cues(
                 penalty = LEXICAL_PENALTY * (1.5 if strong else 1.0)
                 scores[opp] = max(0.0, float(scores[opp]) - penalty)
 
-    # Complaint phrases name friction even when the voice is quiet or low.
-    # That wording is a different thing from hurt or low mood.
-    friction_hits = matches.get("friction_complaint") or []
-    friction_phrases = set(LEXICAL_CATEGORIES["friction_complaint"]["phrases"])
+    # Clear intent wording names the family even when the voice is quiet or low.
+    # Isolated positive adjectives are not clear intent, and hurt wording stays sad.
     hurt_hits = matches.get("hurt_low") or []
-    if any(hit in friction_phrases for hit in friction_hits) and not hurt_hits:
-        scores["frustrated"] = float(scores.get("frustrated") or 0.0) + 1.35
+    intent = clear_intent_family(transcript)
+    if intent == "frustrated" and not hurt_hits:
+        scores["frustrated"] = float(scores.get("frustrated") or 0.0) + 1.55
         scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
         scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
-        cues.setdefault("frustrated", []).append(
-            "important complaint wording"
-        )
-        matched_notes.append("important complaint wording")
-
-    # Praise phrases indicate a positive reading even when the voice is quiet.
-    praise_hits = matches.get("positive_reinforcing_upbeat") or []
-    praise_phrases = set(LEXICAL_CATEGORIES["positive_reinforcing_upbeat"]["phrases"])
-    if (
-        any(hit in praise_phrases for hit in praise_hits)
-        and not hurt_hits
-        and not any(hit in friction_phrases for hit in friction_hits)
-    ):
-        scores["happy"] = float(scores.get("happy") or 0.0) + 1.35
+        scores["happy"] = float(scores.get("happy") or 0.0) * 0.45
+        cues.setdefault("frustrated", []).append("clear intent wording")
+        cues.setdefault("frustrated", []).append("important complaint wording")
+        matched_notes.append("clear intent wording")
+    elif intent == "happy" and not hurt_hits:
+        scores["happy"] = float(scores.get("happy") or 0.0) + 1.55
         scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
         scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
+        cues.setdefault("happy", []).append("clear intent wording")
         cues.setdefault("happy", []).append("important praise wording")
-        matched_notes.append("important praise wording")
+        matched_notes.append("clear intent wording")
     return matched_notes
 
 
@@ -909,7 +1114,8 @@ def classify_state(
         and abs(spike_delta) < 0.15
         and abs(fluc_delta) < 0.08
     )
-    if near_quiet and not open_language:
+    intent_family = clear_intent_family(transcript)
+    if near_quiet and not open_language and not intent_family:
         samples, base_conf = baseline_maturity(baseline)
         temp = scenario_temperature(
             scenario, baseline, margin=1.0, agreement=True
@@ -1239,6 +1445,10 @@ def classify_state(
             and scores["open_ended"] >= scores["nervous"] - 0.2
         ):
             _pick("open_ended")
+        # Clear intent wording outranks a quiet or low delivery.
+        if intent_family in ("happy", "frustrated") and state != intent_family:
+            if intent_family in scores:
+                _pick(intent_family)
         if state == "sad" and low_cue_count < 2:
             for name, sc in ranked:
                 if name == "sad":
@@ -1250,6 +1460,14 @@ def classify_state(
                 state = "normal"
                 matched = ["no clear low-arousal pattern"]
                 score = 0.0
+
+    if intent_family in ("happy", "frustrated") and not _hurt_wording(transcript):
+        if state != intent_family:
+            state = intent_family
+            matched = [
+                c for c in cues[intent_family] if not c.startswith("suppressed")
+            ] or ["clear intent wording"]
+            score = float(scores.get(intent_family) or score)
 
     state = canonicalize_state(state)
     if state not in STATES:
@@ -1270,7 +1488,8 @@ def classify_state(
     probs = tempered_probabilities(scores, temp)
     held = False
     # Warm decisions need a clearer lead before leaving normal.
-    if state != "normal" and temp >= TEMPERATURE_HOLD_FROM:
+    intent_holds = intent_family in ("happy", "frustrated") and state == intent_family
+    if state != "normal" and temp >= TEMPERATURE_HOLD_FROM and not intent_holds:
         need_score = th["strong_score"] * (0.72 + 0.28 * temp)
         need_margin = 0.18 * temp
         if (float(score) < need_score or margin < need_margin) and float(score) < (

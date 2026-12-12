@@ -84,11 +84,13 @@ def _write_json(path: Path, payload: Any) -> None:
 
 
 def _clip_snippet(snippet: Any) -> str | None:
+    """Keep the take transcript. Older logs used a 120-character cut."""
     if not isinstance(snippet, str) or not snippet:
         return None
-    if len(snippet) > 120:
-        return snippet[:117] + "..."
-    return snippet
+    from whisper_transcribe import keep_transcript
+
+    kept = keep_transcript(snippet)
+    return kept or None
 
 
 def _strip_audio(row: dict[str, Any]) -> dict[str, Any]:

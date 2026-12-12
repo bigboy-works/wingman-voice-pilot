@@ -8,7 +8,12 @@ import pandas as pd
 import streamlit as st
 
 from state_classifier import STATE_COLORS, STATE_ICONS, canonicalize_state
-from whisper_transcribe import normalize_word_token, split_phrase_tokens, words_to_phrase
+from whisper_transcribe import (
+    fullest_transcript,
+    normalize_word_token,
+    split_phrase_tokens,
+    words_to_phrase,
+)
 
 # Shared left/right grid so ECG + word strip line up visually.
 _GRID_LEFT = 56
@@ -479,7 +484,10 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
             or 0.0
         )
         words = list((last or {}).get("words") or [])
-        phrase = (last or {}).get("transcript_snippet") or None
+        phrase = fullest_transcript(
+            (last or {}).get("transcript_snippet") or "",
+            words,
+        ) or None
         # Intentional Enroll takes: tapped label wins the badge, not the model.
         raw_label = (last or {}).get("labeled")
         if raw_label:
@@ -589,7 +597,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
                             "pitch_%": point.get("pitch_pct"),
                             "vol_%": point.get("volume_pct"),
                             "state": point.get("state"),
-                            "words": (point.get("transcript") or "")[:40],
+                            "words": point.get("transcript") or "",
                         }
                     )
                 if rows:

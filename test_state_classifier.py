@@ -248,6 +248,77 @@ def test_praise_wording_is_not_sad_when_delivery_is_low() -> None:
     assert any(row.get("indicates") == "happy" for row in indicators), indicators
 
 
+def _low_praise_features() -> tuple[dict, dict]:
+    feats = {
+        "rate": 191.66,
+        "pitch": 79.29,
+        "volume": 0.01358,
+        "pitch_stability": 0.1402,
+        "volume_spike": 9.198,
+        "volume_fluctuation": 1.3981,
+    }
+    baseline = {
+        "rate": 243.82,
+        "pitch": 157.7,
+        "volume": 0.03158,
+        "pitch_stability": 0.6677,
+        "volume_spike": 11.4,
+        "volume_fluctuation": 1.674,
+        "sample_count": 3.0,
+    }
+    return feats, baseline
+
+
+def test_clear_positive_intent_generalizes_beyond_listed_phrases() -> None:
+    """Evaluative praise stays happy on a quiet delivery, including wording not listed as a phrase."""
+    feats, baseline = _low_praise_features()
+    for text in (
+        "Well done on that last round I really like how your Respondling to my questions",
+        "I like how you handled that last question",
+        "That was amazing work on the last round",
+        "Thanks for walking me through that",
+    ):
+        result = classify_state(feats, baseline, TH, transcript=text, scenario="test")
+        assert result["state"] == "happy", f"{text!r} -> {result['state']} {result['scores']}"
+
+
+def test_clear_complaint_intent_generalizes_beyond_listed_phrases() -> None:
+    feats, baseline = _low_praise_features()
+    for text in (
+        "I hate that this keeps happening",
+        "and you need to stop telling that",
+        "I'm frustrated with this",
+    ):
+        result = classify_state(feats, baseline, TH, transcript=text, scenario="test")
+        assert result["state"] == "frustrated", f"{text!r} -> {result['state']} {result['scores']}"
+
+
+def test_request_like_is_not_treated_as_praise() -> None:
+    from state_classifier import clear_intent_family
+
+    assert clear_intent_family(
+        "How are you doing today? I would like to know what tone of voice I have."
+    ) is None
+    assert clear_intent_family("great wonderful awesome") is None
+
+
+def test_full_transcript_is_kept_past_the_old_snippet_cut() -> None:
+    from persistence import _clip_snippet
+    from whisper_transcribe import fullest_transcript, keep_transcript
+
+    long_text = (
+        "Oh my gosh I can't believe this happened It's so amazing You should have "
+        "seen how Rachel played in her game It was so cool I think she's gonna win "
+        "an award quite amazing"
+    )
+    assert len(long_text) > 120
+    assert keep_transcript(long_text) == long_text
+    assert _clip_snippet(long_text) == long_text
+    words = [{"word": part, "start": 0.0, "end": 0.1} for part in long_text.split()]
+    cut = long_text[:120]
+    assert fullest_transcript(cut, words) == " ".join(long_text.split())
+
+
 def test_low_mood_without_complaint_stays_sad() -> None:
     feats = {
         "rate": 100.0,
@@ -472,6 +543,10 @@ def main() -> None:
         test_complaint_wording_is_not_sad_when_delivery_is_low,
         test_words_are_reported_as_family_indicators,
         test_praise_wording_is_not_sad_when_delivery_is_low,
+        test_clear_positive_intent_generalizes_beyond_listed_phrases,
+        test_clear_complaint_intent_generalizes_beyond_listed_phrases,
+        test_request_like_is_not_treated_as_praise,
+        test_full_transcript_is_kept_past_the_old_snippet_cut,
         test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]

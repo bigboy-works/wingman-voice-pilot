@@ -137,8 +137,36 @@ def _distribute_words(
     return out
 
 
+# Keep every word from an ordinary take. The ceiling only bounds a pathological clip.
+TIMED_WORD_LIMIT = 400
+# Ordinary takes stay complete. The ceiling only bounds a pathological transcript.
+TRANSCRIPT_CHAR_LIMIT = 4000
+
+
+def keep_transcript(text: str | None) -> str:
+    """Return the take transcript without the old 120-character snippet cut."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(cleaned) <= TRANSCRIPT_CHAR_LIMIT:
+        return cleaned
+    return cleaned[:TRANSCRIPT_CHAR_LIMIT].rstrip()
+
+
+def fullest_transcript(
+    snippet: str | None,
+    words: list[dict[str, Any]] | None = None,
+) -> str:
+    """Prefer the timed-word phrase when an older stored snippet was cut short."""
+    stored = keep_transcript(snippet)
+    if not words:
+        return stored
+    phrase = keep_transcript(words_to_phrase(words))
+    if len(phrase) > len(stored):
+        return phrase
+    return stored or phrase
+
+
 def clean_timed_words(
-    words: list[dict[str, Any]], *, limit: int = 80
+    words: list[dict[str, Any]], *, limit: int = TIMED_WORD_LIMIT
 ) -> list[dict[str, Any]]:
     """Normalize, de-glue, and bound timed words for UI + persistence."""
     out: list[dict[str, Any]] = []
@@ -180,7 +208,16 @@ def _faster_whisper_timed(model: Any, path: Path) -> tuple[str, list[dict[str, A
         str(path),
         beam_size=1,
         vad_filter=True,
+        # Quiet delivery sits near the default speech threshold and can drop
+        # soft words. A lower threshold and longer pad keep those words.
+        vad_parameters={
+            "threshold": 0.28,
+            "neg_threshold": 0.18,
+            "min_silence_duration_ms": 2000,
+            "speech_pad_ms": 700,
+        },
         word_timestamps=True,
+        condition_on_previous_text=False,
     )
     parts: list[str] = []
     words: list[dict[str, Any]] = []
@@ -298,8 +335,8 @@ def transcribe_audio(
             language = info.get("language") if isinstance(info, dict) else None
 
         timed = clean_timed_words(words)
-        phrase = words_to_phrase(timed) or re.sub(r"\s+", " ", text).strip()
-        snippet = phrase[:120] if phrase else ""
+        phrase = keep_transcript(words_to_phrase(timed) or text)
+        snippet = phrase
         return {
             "text": phrase,
             "snippet": snippet,
