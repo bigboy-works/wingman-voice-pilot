@@ -38,7 +38,6 @@ def _state_band(state: str) -> str:
         "rushed": "rgba(234, 88, 12, 0.10)",
         "nervous": "rgba(202, 138, 4, 0.10)",
         "open_ended": "rgba(13, 148, 136, 0.10)",
-        "fatigued": "rgba(37, 99, 235, 0.08)",
         "sad": "rgba(124, 58, 237, 0.08)",
         "happy": "rgba(250, 204, 21, 0.12)",
         "normal": "rgba(13, 148, 136, 0.06)",

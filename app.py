@@ -110,13 +110,6 @@ STATE_NOTES: dict[str, dict[str, str]] = {
             "Keep the voice steady. Uneasy, shaky delivery is nervous, not open-ended."
         ),
     },
-    "fatigued": {
-        "sounds_like": (
-            "Tired — slower, softer, or flatter, with little fight left. "
-            "Resigned or monotone delivery enrolls as fatigued."
-        ),
-        "aim_for": "Let energy drop without whispering. Keep it natural.",
-    },
     "sad": {
         "sounds_like": (
             "Down and quiet — something hurt, or heavy and withdrawn."

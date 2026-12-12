@@ -15,7 +15,6 @@ STATES = (
     "frustrated",
     "nervous",
     "open_ended",
-    "fatigued",
     "sad",
 )
 
@@ -37,19 +36,19 @@ LEGACY_STATE_ALIASES: dict[str, str] = {
     "uncertain": "open_ended",
     "hedging": "open_ended",
     "unsure": "open_ended",
-    "resigned": "fatigued",
-    "flat": "fatigued",
+    "resigned": "normal",
+    "flat": "normal",
+    "fatigued": "normal",
     "depressed": "sad",
 }
 
 FAMILY_FOLDS: dict[str, tuple[str, ...]] = {
-    "normal": ("calm", "focused", "confident"),
+    "normal": ("calm", "focused", "confident", "resigned", "flat"),
     "happy": ("excited", "playful"),
     "rushed": ("hurried", "impatient"),
     "frustrated": ("irritated",),
     "nervous": ("stressed", "anxious"),
     "open_ended": ("uncertain", "hedging", "unsure"),
-    "fatigued": ("resigned", "flat"),
     "sad": ("depressed",),
 }
 
@@ -157,16 +156,6 @@ FAMILY_RULES: dict[str, dict[str, Any]] = {
         "thresholds": ("strong_score", "pitch_unstable", "vol_fluctuate"),
         "folds": FAMILY_FOLDS["open_ended"],
     },
-    "fatigued": {
-        "keys_off": "Slowing rate and/or dropping volume; flatter delivery with low energy.",
-        "gates": (
-            "rate < rate_low and/or volume < vol_low (stronger when both). "
-            "Resigned (slower + flatter) and flat/monotone with lowered energy score fatigued. "
-            "Sad still wins when the low-arousal triad (low pitch + soft + slow) is clear."
-        ),
-        "thresholds": ("rate_low", "vol_low", "pitch_flat_max"),
-        "folds": FAMILY_FOLDS["fatigued"],
-    },
     "sad": {
         "keys_off": "Clear low-arousal pattern: lower pitch plus softer and/or slower. Not a catch-all.",
         "gates": (
@@ -187,7 +176,6 @@ STATE_COLORS = {
     "frustrated": "red",
     "nervous": "yellow",
     "open_ended": "green",
-    "fatigued": "blue",
     "sad": "violet",
 }
 
@@ -198,7 +186,6 @@ STATE_ICONS = {
     "frustrated": ":material/priority_high:",
     "nervous": ":material/vibration:",
     "open_ended": ":material/help:",
-    "fatigued": ":material/battery_low:",
     "sad": ":material/sentiment_sad:",
 }
 
@@ -396,7 +383,7 @@ LEXICAL_CATEGORIES: dict[str, dict[str, Any]] = {
     },
     "low_energy_withdrawal": {
         "label": "low energy or withdrawal",
-        "family": "fatigued",
+        "family": "normal",
         "phrases": (
             "so tired",
             "worn out",
@@ -454,7 +441,7 @@ LEXICAL_CUES: dict[str, tuple[str, ...]] = {
 LEXICAL_OPPOSITES: dict[str, tuple[str, ...]] = {
     "happy": ("sad", "open_ended"),
     "sad": ("happy",),
-    "frustrated": ("sad", "fatigued", "happy", "open_ended"),
+    "frustrated": ("sad", "happy", "open_ended"),
     "open_ended": ("frustrated", "rushed"),
 }
 
@@ -782,7 +769,7 @@ def indicated_word_family(transcript: str | None) -> str | None:
     if matches.get("urgency_directive"):
         return "rushed"
     if matches.get("low_energy_withdrawal"):
-        return "fatigued"
+        return None
     nervous_hits = matches.get("uneasy_hedge") or []
     if nervous_hits:
         strong = set(LEXICAL_CATEGORIES["uneasy_hedge"]["strong"])
@@ -818,8 +805,6 @@ def _category_agrees(family: str, acoustic: dict[str, Any]) -> bool:
             or float(acoustic["fluc_delta"]) > 0.04
             or p > 0.05
         )
-    if family == "fatigued":
-        return r < -0.04 or v < -0.04
     if family == "sad":
         return p < -0.04 or v < -0.04 or r < -0.04
     if family == "open_ended":
@@ -978,7 +963,6 @@ def apply_lexical_cues(
     if intent == "frustrated" and not hurt_hits:
         scores["frustrated"] = float(scores.get("frustrated") or 0.0) + 1.55
         scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
-        scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
         scores["happy"] = float(scores.get("happy") or 0.0) * 0.45
         cues.setdefault("frustrated", []).append("clear intent wording")
         cues.setdefault("frustrated", []).append("important complaint wording")
@@ -986,7 +970,6 @@ def apply_lexical_cues(
     elif intent == "happy" and not hurt_hits:
         scores["happy"] = float(scores.get("happy") or 0.0) + 1.55
         scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
-        scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
         cues.setdefault("happy", []).append("clear intent wording")
         cues.setdefault("happy", []).append("important praise wording")
         matched_notes.append("clear intent wording")
@@ -1322,22 +1305,18 @@ def classify_state(
         pitch_stab < th["pitch_flat_max"] and stab_delta < -0.02
     )
 
-    # Fatigued family: slowing + dropping energy; resigned / flat with low energy.
+    # Low energy stays a cue. Tired wording is noted, and the take stays
+    # with the remaining families.
     if r < th["rate_low"] and v < th["vol_low"] * 0.7:
-        scores["fatigued"] += 1.2
-        cues["fatigued"].append("slowing rate with dropping volume")
+        cues["normal"].append("slowing rate with dropping volume")
     elif r < th["rate_low"] and v <= 0:
-        scores["fatigued"] += 0.7
-        cues["fatigued"].append("slowing rate")
+        cues["normal"].append("slowing rate")
     elif v < th["vol_low"] and r <= 0:
-        scores["fatigued"] += 0.7
-        cues["fatigued"].append("dropping volume")
+        cues["normal"].append("dropping volume")
     if r < th["rate_low"] * 0.6 and flatter_than_base:
-        scores["fatigued"] += 0.55
-        cues["fatigued"].append("slower and flatter")
+        cues["normal"].append("slower and flatter")
     if flatter_than_base and (r < -0.04 or v < -0.06) and spike_delta <= 0.08:
-        scores["fatigued"] += 0.5
-        cues["fatigued"].append("flat delivery with lower energy")
+        cues["normal"].append("flat delivery with lower energy")
 
     # Happy family: brighter pitch + energy + livelier rate (excited / playful).
     # Skip when delivery looks agitated so frustrated wins.
@@ -1498,7 +1477,7 @@ def classify_state(
         ):
             _pick("frustrated")
         if (
-            state in ("sad", "fatigued", "happy")
+            state in ("sad", "happy")
             and scores["frustrated"] >= 0.9
             and any("word cue (frustrated)" in c for c in cues["frustrated"])
             and scores["frustrated"] >= best_score - 0.85
@@ -1514,18 +1493,9 @@ def classify_state(
             and clear_soft
         ):
             _pick("sad")
-        # Clear sad triad should outrank fatigued when pitch is clearly down.
-        if (
-            state == "fatigued"
-            and scores["sad"] >= th["strong_score"]
-            and clear_low_pitch
-            and (clear_soft or clear_slow)
-            and scores["sad"] >= scores["fatigued"] - 0.15
-        ):
-            _pick("sad")
         # Open-ended loses to a clear emotional pattern already over the line.
         if state == "open_ended":
-            for rival in ("frustrated", "happy", "sad", "rushed", "nervous", "fatigued"):
+            for rival in ("frustrated", "happy", "sad", "rushed", "nervous"):
                 if scores[rival] >= th["strong_score"] and scores[rival] >= scores["open_ended"] - 0.15:
                     if rival == "nervous" and not uneasy:
                         continue
@@ -1564,19 +1534,15 @@ def classify_state(
         elif "words take precedence" not in matched:
             matched = ["words take precedence", *matched]
 
-    # Ordinary speech should not polarize to sad or fatigued from delivery alone.
-    # Hurt or low-mood wording still keeps sad. Fatigue wording still keeps fatigued.
+    # Ordinary speech should not polarize to sad from delivery alone.
+    # Hurt or low-mood wording still keeps sad.
     # A bare list of positive adjectives on a clear low delivery can stay sad.
     spoken = " ".join(_token_list(transcript))
-    if spoken and word_family not in ("sad", "fatigued"):
+    if spoken and word_family != "sad":
         bare_positive = _positive_list_only(_token_list(transcript))
         if state == "sad" and not bare_positive:
             state = "normal"
             matched = ["ordinary wording — delivery alone is not sad"]
-            score = 0.0
-        elif state == "fatigued" and word_family != "fatigued":
-            state = "normal"
-            matched = ["ordinary wording — delivery alone is not fatigued"]
             score = 0.0
 
     state = canonicalize_state(state)
@@ -1697,7 +1663,7 @@ def nudge_thresholds_from_label(
         if r > 0:
             soften("rate_high", max(0.10, updated["rate_high"] - step))
         notes.append(f"promoted happy-family sensitivity from labeled {expected}")
-    elif expected in {"sad", "fatigued"} and predicted == "happy":
+    elif expected == "sad" and predicted == "happy":
         for key in ("pitch_high", "vol_high", "rate_high"):
             updated[key] = round(updated[key] + step * 0.5, 4)
             notes.append(f"raised {key} after happy false positive on {expected}")

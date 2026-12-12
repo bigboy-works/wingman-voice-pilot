@@ -116,7 +116,6 @@ def test_families_include_open_ended() -> None:
         "frustrated",
         "nervous",
         "open_ended",
-        "fatigued",
         "sad",
     )
     assert STATES == expected
@@ -134,8 +133,9 @@ def test_families_include_open_ended() -> None:
         "anxious": "nervous",
         "uncertain": "open_ended",
         "hedging": "open_ended",
-        "resigned": "fatigued",
-        "flat": "fatigued",
+        "resigned": "normal",
+        "flat": "normal",
+        "fatigued": "normal",
         "depressed": "sad",
     }
     for old, family in aliases.items():
@@ -344,7 +344,12 @@ def test_clear_word_indicators_outrank_disagreeing_delivery() -> None:
     sad_on_bright = classify_state(bright, BASELINE, TH, transcript="I feel so sad and lonely")
     assert sad_on_bright["state"] == "sad", sad_on_bright["state"]
     tired_on_bright = classify_state(bright, BASELINE, TH, transcript="I am so tired and exhausted")
-    assert tired_on_bright["state"] == "fatigued", tired_on_bright["state"]
+    assert tired_on_bright["state"] != "fatigued", tired_on_bright["state"]
+    assert "fatigued" not in tired_on_bright["scores"]
+    assert any(
+        "tired" in str(row.get("words") or "") or "exhausted" in str(row.get("words") or "")
+        for row in tired_on_bright.get("word_indicators") or []
+    ), tired_on_bright.get("word_indicators")
     rushed_on_low = classify_state(low, BASELINE, TH, transcript="Hurry, I am late")
     assert rushed_on_low["state"] == "rushed", rushed_on_low["state"]
     happy_on_low = classify_state(low, BASELINE, TH, transcript="I am so happy today")
