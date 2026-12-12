@@ -1,8 +1,33 @@
 # Design Notes (living)
 
+- Profile-first on shared machines: pick/create name → per-profile logs
+- Auto-enrollment when profile has no baseline; live monitor when it does
+- Re-enroll only from intentional Settings action
+- Big labeled Start recording / Stop recording via CCv2 MediaRecorder (no ambiguous mic icons)
 - Baseline-relative detection (not absolute thresholds)
-- Temporary memory for new signals before promotion
-- Same signals used for user state *and* feedback on agent adjustments
-- Abstract inferences; do not quote raw speech
-- Lean: cheap small models for the extraction + rule loop
-- Visual monitor shows gauges, state badge, and closed calibration cycle
+- Classic enrollment wizard (scripted phrases in enrollment.py)
+- Most enrollment phrases neutral → baseline; 1–2 instructed styles → early calibration
+- One-tap “was that right?” on labeled takes; admin multi-profile telemetry
+- Abstract inferences; do not store raw speech long-term
+- Router families (classifier + Enroll pills): normal, happy, rushed, frustrated, nervous, open_ended, sad
+- Folds: calm/focused/confident/resigned/flat → normal; excited/playful → happy; hurried/impatient → rushed; irritated → frustrated; stressed/anxious → nervous; uncertain/hedging → open_ended; depressed → sad. Older fatigued labels display as normal.
+- Lexical categories (not per-state word lists): positive reinforcing and upbeat → happy; friction or complaint → frustrated; urgency or time pressure → rushed; open-ended exploration → open_ended; uneasy hedge → nervous when delivery is uneasy, otherwise open_ended; low energy or withdrawal stays a cue and does not name its own state; hurt or low mood → sad
+- Spoken words take precedence and have the heaviest weight. When clear word indicators point at a family, that family wins even if pitch, volume, rate, or other delivery measures disagree. Acoustic scores are scaled down when clear words are present, then the indicated family gets the heavier word score. A bare list of positive adjectives is not a clear indicator. **What the model is doing** lists the word indicators and the family each one points to.
+- Clear intent wording names the family even when delivery is quiet or low. Praise and positive evaluation stay happy. Complaint and friction stay frustrated. This covers listed phrases and the same kind of wording beyond those exact phrases, such as "I like how", "amazing work", and "need to stop". A bare list of positive adjectives, such as "great wonderful awesome", still does not override a clear low-mood delivery. Hurt or low-mood wording still keeps a low take on sad. A request such as "I would like to know" is not praise.
+- The full Whisper transcript is kept and shown. Earlier takes were cut to 120 characters when stored, and the Words caption showed only the first 80 characters. Captions wrap, so the full wording stays readable. Older history can recover the rest from the stored timed words. Quiet speech uses a lower voice-activity threshold so soft words are less likely to be dropped.
+- Legacy labels canonicalize via `LEGACY_STATE_ALIASES` / `canonicalize_state` in `state_classifier.py`
+- Detection parameters: `DEFAULT_THRESHOLDS`, `FAMILY_RULES`, `LEXICAL_CATEGORIES`, `LEXICAL_BOOST_PER_HIT`, `LEXICAL_CAP`, `LEXICAL_STRONG_BOOST`, `LEXICAL_PENALTY` in `state_classifier.py`. Admin view shows the current values under **Detection parameters**.
+- Happy vs sad polarity: bright pitch/volume/rate → happy; low pitch + soft + slow (+ flat/withdrawn) → sad (failed F0 ≠ sad)
+- Enroll UI: primary badge = tapped label; Test UI: primary = model guess
+- Compact category maps (`LEXICAL_CATEGORIES`) classify Whisper text on the current take only. Words are primary. Delivery is secondary and decides the family when the words are not a clear indicator. Aligns loosely with known prosody correlates (higher F0/energy ↔ high-arousal positive; lower F0/energy/rate ↔ sad) — heuristic, not a trained SER model
+- Post-baseline primary modes: Enroll | Test, chosen in the sidebar. Enroll = equal-grid pills + human notes; Test = soundbite + correction
+- Ordinary speech stays normal. A pitch track near half or double the baseline is compared at the matching octave, so ordinary speech is not read as a large pitch drop. Delivery alone does not label ordinary wording as sad. Hurt or low-mood wording still keeps sad. Tired wording stays visible as a low-energy cue.
+- Live monitor ECG chart: Rate/Pitch/Volume % vs baseline (symbols visible on sparse takes). Tooltip values use a one-decimal number format so Streamlit can apply them. Whisper keeps CTranslate2 warnings that are actual failures, and the experimental MPS tip stays out of the terminal.
+- Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped). The chart and word strip share a tighter left margin, with whole-percent axis labels. Each word stays at its spoken second, and nearby labels move onto another row so they stay readable. Prior takes sit in **History**, in the sidebar under Start recording. History starts collapsed.
+- Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators
+- Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
+- After a Test take, ask “Did I hear that right?” with short Yes and No buttons. Yes saves the feedback. No asks what the take actually was. “That was normal” blends baseline; other states labeled-calibrate.
+- Mode, Start recording, Stop recording, and Cancel sit in the sidebar. **History** sits directly under those controls and starts collapsed, then Switch profile, Settings, and Admin. Before a recording, the main screen shows **Voice monitor** and says the monitor appears once you record. After a take, it shows the state, score, rate, pitch, and volume versus baseline, the chart, and the words on the seconds-into-take axis. The heard state and the feedback question stay with that readout. The idle **warming up** badge is not shown. Settings and admin stay closed until opened.
+- Praise phrases, such as "well done" and "really like", indicate happy even when delivery is quiet or low. Isolated positive words still do not override a clear low-mood delivery. Clear intent wording follows the same rule beyond those phrases.
+- Temperature by scenario (`test`, `live`, `enroll`, `enrollment`) cools as baseline sample count grows. Warmer decisions need a clearer lead. Clear word indicators are not held back by temperature. The monitor panel **What the model is doing** shows temperature, confidence, scores, shares, and cues, inside Details.
+- Mean volume is compared with the active microphone’s own baseline. The browser track label and device id identify the mic. Pitch and rate stay on the person’s baseline. Spike and fluctuation stay within-take measures. A microphone with no volume baseline yet holds mean volume steady, lowers confidence, and asks for a normal take. The debug panel shows the microphone name.
