@@ -14,6 +14,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from access import create_invite, list_invites
 from persistence import (
     compute_admin_aggregates,
     load_all_profiles_history,
@@ -21,6 +22,7 @@ from persistence import (
     set_profile_context,
 )
 from profiles import list_profiles
+from store import hosted_mode
 from state_classifier import (
     DEFAULT_THRESHOLDS,
     FAMILY_RULES,
@@ -37,11 +39,18 @@ DEFAULT_ADMIN_PASSWORD = "wingman"
 
 
 def admin_password() -> str:
-    return os.environ.get("WINGMAN_ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD)
+    configured = os.environ.get("WINGMAN_ADMIN_PASSWORD")
+    if configured:
+        return configured
+    if hosted_mode():
+        return ""
+    return DEFAULT_ADMIN_PASSWORD
 
 
 def sync_admin_gate_from_query() -> None:
     """Honor ?admin=1 / ?admin=true without storing the password in the URL."""
+    if hosted_mode():
+        return
     raw = st.query_params.get("admin")
     if raw is None:
         return
@@ -60,7 +69,7 @@ def render_admin_gate_controls() -> None:
     if not admin_box.open and not unlocked:
         return
     with admin_box:
-        st.caption("Admin (local)")
+        st.caption("Admin")
         if unlocked:
             st.badge(
                 "Admin unlocked",
@@ -80,11 +89,16 @@ def render_admin_gate_controls() -> None:
             pwd = st.text_input(
                 "Admin password",
                 type="password",
-                help="Local gate only. Default: wingman. Or open with ?admin=1",
+                help=(
+                    "Set WINGMAN_ADMIN_PASSWORD before hosting."
+                    if hosted_mode()
+                    else "Local gate only. Default: wingman. Or open with ?admin=1"
+                ),
             )
             submitted = st.form_submit_button("Unlock admin", width="stretch")
         if submitted:
-            if pwd == admin_password():
+            expected = admin_password()
+            if expected and pwd == expected:
                 st.session_state.admin_unlocked = True
                 st.rerun()
             else:
@@ -138,9 +152,31 @@ def render_admin_view() -> None:
     """Full admin page body — only call when unlocked."""
     st.subheader("Admin insights", anchor=False)
     st.caption(
-        "Local telemetry across profiles under logs/profiles/. "
-        "Features and feedback only — no raw audio. Not production auth."
+        "Telemetry across profiles in the persistence store. "
+        "Features and feedback only — no raw audio."
     )
+    st.markdown("**Tester invites**")
+    st.caption("Each invite opens one profile. The code is shown once, when it is created.")
+    with st.form("create_invite"):
+        label = st.text_input("Invite label", placeholder="e.g. Alex", max_chars=40)
+        created = st.form_submit_button(
+            "Create invite",
+            type="primary",
+            icon=":material/person_add:",
+        )
+    if created:
+        st.session_state.latest_invite_code = create_invite(label)
+    latest = st.session_state.get("latest_invite_code")
+    if latest:
+        st.code(str(latest))
+        st.caption("Copy this code and send it to one tester.")
+    invites = list_invites()
+    if invites:
+        st.dataframe(
+            invites,
+            hide_index=True,
+            alt="Invite status for each tester, without the invite codes",
+        )
 
     profiles = list_profiles()
     history = load_all_profiles_history()

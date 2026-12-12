@@ -1,66 +1,55 @@
-"""JSON persistence under logs/profiles/<id>/ — features and calibration, never raw audio."""
+"""JSON persistence for each profile — features and calibration, never raw audio."""
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections import Counter
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent
-LOGS_DIR = ROOT / "logs"
-PROFILES_ROOT = LOGS_DIR / "profiles"
+from store import data_dir, profiles_root, read_json, write_json
 
-# Active profile paths — set via set_profile_context() before read/write.
-_active_profile_id: str | None = None
-BASELINE_PATH = LOGS_DIR / "baseline.json"
-HISTORY_PATH = LOGS_DIR / "history.json"
-CALIBRATION_PATH = LOGS_DIR / "calibration.json"
-THRESHOLDS_PATH = LOGS_DIR / "thresholds.json"
-INTENSITY_PATH = LOGS_DIR / "intensity.json"
-RECENT_FEEDBACK_PATH = LOGS_DIR / "recent_feedback.json"
+# Per-request profile, so two testers in the same process do not share paths.
+_active_profile: ContextVar[str | None] = ContextVar("active_profile_id", default=None)
 RECENT_FEEDBACK_LIMIT = 24
 
 
 def ensure_logs_dir() -> Path:
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    return LOGS_DIR
+    return data_dir()
 
 
 def active_profile_id() -> str | None:
-    return _active_profile_id
+    return _active_profile.get()
+
+
+def _profile_root() -> Path:
+    profile_id = active_profile_id()
+    if not profile_id or any(part in profile_id for part in ("/", "\\")) or profile_id in {".", ".."}:
+        root = data_dir() / "_no_profile"
+    else:
+        root = profiles_root() / profile_id
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _path(name: str) -> Path:
+    return _profile_root() / name
 
 
 def set_profile_context(profile_id: str | None) -> Path | None:
     """
-    Point persistence at logs/profiles/<profile_id>/.
+    Point persistence at this tester's profile folder.
 
     Call at the start of each app run after a profile is selected.
     """
-    global _active_profile_id, BASELINE_PATH, HISTORY_PATH, CALIBRATION_PATH, THRESHOLDS_PATH
-    global INTENSITY_PATH, RECENT_FEEDBACK_PATH
-    _active_profile_id = profile_id
     if not profile_id:
-        # Safe fallback paths (unused until a profile is chosen).
+        _active_profile.set(None)
         ensure_logs_dir()
-        BASELINE_PATH = LOGS_DIR / "_no_profile" / "baseline.json"
-        HISTORY_PATH = LOGS_DIR / "_no_profile" / "history.json"
-        CALIBRATION_PATH = LOGS_DIR / "_no_profile" / "calibration.json"
-        THRESHOLDS_PATH = LOGS_DIR / "_no_profile" / "thresholds.json"
-        INTENSITY_PATH = LOGS_DIR / "_no_profile" / "intensity.json"
-        RECENT_FEEDBACK_PATH = LOGS_DIR / "_no_profile" / "recent_feedback.json"
         return None
-    root = PROFILES_ROOT / profile_id
-    root.mkdir(parents=True, exist_ok=True)
-    BASELINE_PATH = root / "baseline.json"
-    HISTORY_PATH = root / "history.json"
-    CALIBRATION_PATH = root / "calibration.json"
-    THRESHOLDS_PATH = root / "thresholds.json"
-    INTENSITY_PATH = root / "intensity.json"
-    RECENT_FEEDBACK_PATH = root / "recent_feedback.json"
-    return root
+    _active_profile.set(str(profile_id))
+    return _profile_root()
 
 
 def _utc_now() -> str:
@@ -76,19 +65,11 @@ def new_take_id() -> str:
 
 
 def _read_json(path: Path, default: Any) -> Any:
-    if not path.exists():
-        return default
-    try:
-        with path.open("r", encoding="utf-8") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
-        return default
+    return read_json(path, default)
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2, sort_keys=True)
+    write_json(path, payload)
 
 
 def _clip_snippet(snippet: Any) -> str | None:
@@ -111,14 +92,15 @@ def save_baseline(baseline: dict[str, Any], meta: dict[str, Any] | None = None) 
     payload = {
         "updated_at": _utc_now(),
         "baseline": baseline,
-        "meta": {**(meta or {}), "profile_id": _active_profile_id},
+        "meta": {**(meta or {}), "profile_id": active_profile_id()},
     }
-    _write_json(BASELINE_PATH, payload)
-    return BASELINE_PATH
+    path = _path("baseline.json")
+    _write_json(path, payload)
+    return path
 
 
 def load_baseline() -> dict[str, Any] | None:
-    data = _read_json(BASELINE_PATH, None)
+    data = _read_json(_path("baseline.json"), None)
     if not data:
         return None
     return data.get("baseline")
@@ -126,12 +108,13 @@ def load_baseline() -> dict[str, Any] | None:
 
 def clear_baseline() -> None:
     """Remove locked baseline so enrollment can start cleanly."""
-    if BASELINE_PATH.exists():
-        BASELINE_PATH.unlink()
+    path = _path("baseline.json")
+    if path.exists():
+        path.unlink()
 
 
 def get_threshold_version() -> int:
-    data = _read_json(THRESHOLDS_PATH, None)
+    data = _read_json(_path("thresholds.json"), None)
     if not data:
         return 0
     try:
@@ -148,15 +131,16 @@ def save_thresholds(thresholds: dict[str, float], *, bump: bool = True) -> Path:
         "updated_at": _utc_now(),
         "version": version,
         "thresholds": thresholds,
-        "profile_id": _active_profile_id,
+        "profile_id": active_profile_id(),
     }
-    _write_json(THRESHOLDS_PATH, payload)
-    return THRESHOLDS_PATH
+    path = _path("thresholds.json")
+    _write_json(path, payload)
+    return path
 
 
 def load_recent_feedback() -> list[dict[str, Any]]:
     """Recent confirmed and corrected readings kept for this person's calibration."""
-    data = _read_json(RECENT_FEEDBACK_PATH, [])
+    data = _read_json(_path("recent_feedback.json"), [])
     return data if isinstance(data, list) else []
 
 
@@ -165,7 +149,7 @@ def remember_feedback(event: dict[str, Any]) -> list[dict[str, Any]]:
     rows = load_recent_feedback()
     row = dict(event)
     row["ts"] = _utc_now()
-    row["profile_id"] = _active_profile_id
+    row["profile_id"] = active_profile_id()
     features = row.get("features")
     if isinstance(features, dict):
         row["features"] = {
@@ -182,13 +166,13 @@ def remember_feedback(event: dict[str, Any]) -> list[dict[str, Any]]:
         }
     rows.append(row)
     rows = rows[-RECENT_FEEDBACK_LIMIT:]
-    _write_json(RECENT_FEEDBACK_PATH, rows)
+    _write_json(_path("recent_feedback.json"), rows)
     return rows
 
 
 def load_intensity_bias() -> float:
     """Personal offset learned from intensity corrections. Zero until someone corrects a level."""
-    data = _read_json(INTENSITY_PATH, None)
+    data = _read_json(_path("intensity.json"), None)
     if not isinstance(data, dict):
         return 0.0
     try:
@@ -201,14 +185,15 @@ def save_intensity_bias(bias: float) -> Path:
     payload = {
         "updated_at": _utc_now(),
         "bias": round(float(bias), 4),
-        "profile_id": _active_profile_id,
+        "profile_id": active_profile_id(),
     }
-    _write_json(INTENSITY_PATH, payload)
-    return INTENSITY_PATH
+    path = _path("intensity.json")
+    _write_json(path, payload)
+    return path
 
 
 def load_thresholds() -> dict[str, float] | None:
-    data = _read_json(THRESHOLDS_PATH, None)
+    data = _read_json(_path("thresholds.json"), None)
     if not data:
         return None
     th = data.get("thresholds")
@@ -247,7 +232,7 @@ def log_take(
     row: dict[str, Any] = {
         "take_id": take_id,
         "session_id": session_id,
-        "profile_id": _active_profile_id,
+        "profile_id": active_profile_id(),
         "ts": _utc_now(),
         "phase": phase,
         "source": source or phase,
@@ -274,12 +259,13 @@ def log_take(
         row.update(extra)
     _strip_audio(row)
 
-    history = _read_json(HISTORY_PATH, [])
+    history_path = _path("history.json")
+    history = _read_json(history_path, [])
     if not isinstance(history, list):
         history = []
     history.append(row)
     history = history[-500:]
-    _write_json(HISTORY_PATH, history)
+    _write_json(history_path, history)
 
     if phase in ("enrollment", "practice") or expected_style or user_feedback:
         cal = dict(row)
@@ -291,13 +277,14 @@ def log_take(
 
 
 def append_history(entry: dict[str, Any]) -> Path:
-    history = _read_json(HISTORY_PATH, [])
+    history_path = _path("history.json")
+    history = _read_json(history_path, [])
     if not isinstance(history, list):
         history = []
     row = {
         "ts": _utc_now(),
         "take_id": entry.get("take_id") or new_take_id(),
-        "profile_id": _active_profile_id,
+        "profile_id": active_profile_id(),
         **entry,
     }
     _strip_audio(row)
@@ -305,12 +292,12 @@ def append_history(entry: dict[str, Any]) -> Path:
         row["transcript_snippet"] = _clip_snippet(row.get("transcript_snippet"))
     history.append(row)
     history = history[-500:]
-    _write_json(HISTORY_PATH, history)
-    return HISTORY_PATH
+    _write_json(history_path, history)
+    return history_path
 
 
 def load_history() -> list[dict[str, Any]]:
-    data = _read_json(HISTORY_PATH, [])
+    data = _read_json(_path("history.json"), [])
     return data if isinstance(data, list) else []
 
 
@@ -323,14 +310,14 @@ def update_take_feedback(take_id: str, feedback: str) -> bool:
             found = True
             break
     if found:
-        _write_json(HISTORY_PATH, history)
+        _write_json(_path("history.json"), history)
 
     cal = load_calibration()
     for row in cal:
         if row.get("take_id") == take_id:
             row["user_feedback"] = feedback
     if cal:
-        _write_json(CALIBRATION_PATH, cal[-200:])
+        _write_json(_path("calibration.json"), cal[-200:])
     return found
 
 
@@ -353,7 +340,7 @@ def update_take_intensity(
             found = True
             break
     if found:
-        _write_json(HISTORY_PATH, history)
+        _write_json(_path("history.json"), history)
         for row in history:
             if row.get("take_id") == take_id:
                 cal = dict(row)
@@ -393,7 +380,7 @@ def update_take_correction(
             found = True
             break
     if found:
-        _write_json(HISTORY_PATH, history)
+        _write_json(_path("history.json"), history)
         # Mirror into calibration log for admin.
         for row in history:
             if row.get("take_id") == take_id:
@@ -407,12 +394,13 @@ def update_take_correction(
 
 
 def append_calibration(entry: dict[str, Any]) -> Path:
-    log = _read_json(CALIBRATION_PATH, [])
+    calibration_path = _path("calibration.json")
+    log = _read_json(calibration_path, [])
     if not isinstance(log, list):
         log = []
     row = {
         "ts": entry.get("ts") or _utc_now(),
-        "profile_id": _active_profile_id,
+        "profile_id": active_profile_id(),
         **entry,
     }
     if "take_id" not in row:
@@ -426,21 +414,20 @@ def append_calibration(entry: dict[str, Any]) -> Path:
         row["predicted"] = row["predicted_state"]
     log.append(row)
     log = log[-200:]
-    _write_json(CALIBRATION_PATH, log)
-    return CALIBRATION_PATH
+    _write_json(calibration_path, log)
+    return calibration_path
 
 
 def load_calibration() -> list[dict[str, Any]]:
-    data = _read_json(CALIBRATION_PATH, [])
+    data = _read_json(_path("calibration.json"), [])
     return data if isinstance(data, list) else []
 
 
 def load_all_profiles_history() -> list[dict[str, Any]]:
     """Admin: merge history across every profile folder."""
     ensure_logs_dir()
-    PROFILES_ROOT.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = []
-    for path in sorted(PROFILES_ROOT.glob("*/history.json")):
+    for path in sorted(profiles_root().glob("*/history.json")):
         pid = path.parent.name
         data = _read_json(path, [])
         if not isinstance(data, list):

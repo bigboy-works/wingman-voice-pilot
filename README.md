@@ -34,6 +34,22 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 Need ≥2 recorded neutrals to lock a baseline.
 
+## Hosted testing
+
+The Streamlit process is the server. Profile files are the persistence backend.
+
+```bash
+export WINGMAN_HOSTED=1
+export WINGMAN_ADMIN_PASSWORD='choose-a-password'
+export WINGMAN_DATA_DIR="$PWD/logs"
+.venv/bin/python access.py "Alex"
+.venv/bin/streamlit run app.py --server.address=0.0.0.0
+```
+
+`WINGMAN_DATA_DIR` should point at a disk that survives restarts. Each invite code opens only the profile created with that code. Create more codes from Admin after unlocking it, or with `python access.py "label"`. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
+
+Local runs without `WINGMAN_HOSTED` still show the profile picker on this computer.
+
 ## Where data lives
 
 ```
@@ -45,6 +61,9 @@ logs/profiles/
     history.json             # takes + feedback
     calibration.json
     thresholds.json
+    intensity.json
+    recent_feedback.json
+  ../access/invites.json     # invite hashes, not the codes
 ```
 
 Switching profile switches this folder context. No raw audio stored.
