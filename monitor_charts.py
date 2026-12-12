@@ -453,16 +453,25 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
 def render_take_history() -> None:
     """Prior takes, shown in the sidebar under the recording controls."""
     history = list(st.session_state.get("trace") or [])
-    st.markdown("**History**")
-    if not history:
-        st.caption("Recorded takes will show here.")
-        return
-    for point in reversed(history[-12:]):
-        state = str(point.get("state") or "normal").replace("_", " ")
-        words = str(point.get("transcript") or "").strip()
-        stamp = str(point.get("t") or "").strip()
-        heading = state if not stamp or stamp.startswith("take ") else f"{stamp} · {state}"
-        st.caption(heading if not words else f"{heading} · {words}")
+    with st.expander(
+        "History",
+        expanded=False,
+        on_change="rerun",
+        key="take_history",
+    ) as panel:
+        if not panel.open:
+            return
+        if not history:
+            st.caption("Recorded takes will show here.")
+            return
+        for point in reversed(history[-12:]):
+            state = str(point.get("state") or "normal").replace("_", " ")
+            words = str(point.get("transcript") or "").strip()
+            stamp = str(point.get("t") or "").strip()
+            heading = (
+                state if not stamp or stamp.startswith("take ") else f"{stamp} · {state}"
+            )
+            st.caption(heading if not words else f"{heading} · {words}")
 
 
 def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
