@@ -24,3 +24,4 @@
 - Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators
 - Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
 - Take correction: “That was normal” blends baseline; other states labeled-calibrate
+- Temperature by scenario (`test`, `live`, `enroll`, `enrollment`) cools as baseline sample count grows. Warmer decisions need a clearer lead. The monitor panel **What the model is doing** shows temperature, confidence, scores, shares, and cues.

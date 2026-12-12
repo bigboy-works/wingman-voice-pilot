@@ -28,6 +28,7 @@ from state_classifier import (
     LEXICAL_CAP,
     LEXICAL_PENALTY,
     LEXICAL_STRONG_BOOST,
+    SCENARIO_TEMPERATURE,
     STATES,
     detection_parameter_rows,
 )
@@ -170,6 +171,20 @@ def render_admin_view() -> None:
     st.caption(
         f"Lexical boosts: {LEXICAL_BOOST_PER_HIT} per hit, cap {LEXICAL_CAP}, "
         f"strong self-label {LEXICAL_STRONG_BOOST}, opposite penalty {LEXICAL_PENALTY}."
+    )
+    st.dataframe(
+        pd.DataFrame(
+            [
+                {"scenario": name, "base_temperature": value}
+                for name, value in SCENARIO_TEMPERATURE.items()
+            ]
+        ),
+        hide_index=True,
+        alt="Base temperature by scenario before baseline refinement",
+    )
+    st.caption(
+        "Temperature cools as baseline samples grow. A close call warms it. "
+        "Agreement between voice and wording cools it."
     )
     st.dataframe(
         pd.DataFrame(detection_parameter_rows(live_th)),

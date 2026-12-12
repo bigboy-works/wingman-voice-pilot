@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from copy import deepcopy
 from typing import Any
@@ -692,12 +693,79 @@ def _delta(features: dict[str, Any], baseline: dict[str, Any], key: str) -> floa
     return (val - base) / abs(base)
 
 
+# Scenario temperatures. Higher means the decision stays softer.
+SCENARIO_TEMPERATURE: dict[str, float] = {
+    "test": 1.0,
+    "live": 1.35,
+    "enroll": 1.15,
+    "enrollment": 1.25,
+}
+TEMPERATURE_HOLD_FROM = 1.25
+BASELINE_MATURE_SAMPLES = 12.0
+
+
+def baseline_maturity(baseline: dict[str, Any] | None) -> tuple[float, float]:
+    """
+    Return (sample_count, confidence 0–1) for how refined the baseline is.
+
+    Missing sample_count is treated as already settled so older baselines and
+    fixtures keep the previous decision line.
+    """
+    if not baseline or baseline.get("sample_count") is None:
+        samples = 8.0
+    else:
+        samples = max(0.0, float(baseline.get("sample_count") or 0.0))
+    confidence = min(1.0, max(0.0, samples / BASELINE_MATURE_SAMPLES))
+    return samples, confidence
+
+
+def scenario_temperature(
+    scenario: str,
+    baseline: dict[str, Any] | None,
+    *,
+    margin: float,
+    agreement: bool,
+) -> float:
+    """
+    Temperature for this scenario, cooled as the baseline is refined.
+
+    A young baseline stays warmer. A close call warms further. Agreement
+    between the leading family and its wording category cools the decision.
+    """
+    base = SCENARIO_TEMPERATURE.get(scenario, SCENARIO_TEMPERATURE["test"])
+    _samples, confidence = baseline_maturity(baseline)
+    temp = base * (1.45 - 0.55 * confidence)
+    if margin < 0.45:
+        temp *= 1.18
+    if agreement:
+        temp *= 0.88
+    return round(max(0.55, temp), 3)
+
+
+def tempered_probabilities(
+    scores: dict[str, float],
+    temperature: float,
+) -> dict[str, float]:
+    """Softmax over family scores. Higher temperature flattens the lead."""
+    temp = max(float(temperature), 0.2)
+    weights = {name: max(0.0, float(scores.get(name) or 0.0)) for name in STATES}
+    # Normal competes as a mild anchor so a weak lead does not look certain.
+    weights["normal"] = max(weights.get("normal") or 0.0, 0.55)
+    peak = max(weights.values()) if weights else 0.0
+    exps = {
+        name: math.exp((value - peak) / temp) for name, value in weights.items()
+    }
+    total = sum(exps.values()) or 1.0
+    return {name: value / total for name, value in exps.items()}
+
+
 def classify_state(
     features: dict[str, Any],
     baseline: dict[str, Any] | None,
     thresholds: dict[str, float] | None = None,
     *,
     transcript: str | None = None,
+    scenario: str = "test",
 ) -> dict[str, Any]:
     """
     Classify emotional/voice state relative to a personal baseline.
@@ -713,6 +781,9 @@ def classify_state(
             "score": 0.0,
             "deviations": {"rate_pct": 0.0, "pitch_pct": 0.0, "volume_pct": 0.0},
             "cues": ["baseline not locked"],
+            "scenario": scenario,
+            "temperature": None,
+            "confidence": 0.0,
         }
 
     r = _delta(features, baseline, "rate")
@@ -745,12 +816,28 @@ def classify_state(
         and abs(fluc_delta) < 0.08
     )
     if near_quiet and not open_language:
+        samples, base_conf = baseline_maturity(baseline)
+        temp = scenario_temperature(
+            scenario, baseline, margin=1.0, agreement=True
+        )
+        quiet_scores = {s: 0.0 for s in STATES}
+        quiet_scores["normal"] = 1.0
+        probs = tempered_probabilities(quiet_scores, temp)
         return {
             "state": "normal",
             "score": 0.0,
             "deviations": percent_deviations(features, baseline),
             "cues": ["within personal baseline band"],
-            "scores": {s: 0.0 for s in STATES},
+            "scores": quiet_scores,
+            "scenario": scenario,
+            "temperature": temp,
+            "confidence": round(float(probs.get("normal") or 0.0), 3),
+            "baseline_samples": round(samples, 1),
+            "baseline_confidence": round(base_conf, 3),
+            "margin": 1.0,
+            "held_for_confidence": False,
+            "probabilities": {k: round(v, 3) for k, v in probs.items()},
+            "lead_state": "normal",
         }
 
     scores: dict[str, float] = {s: 0.0 for s in STATES}
@@ -1058,12 +1145,54 @@ def classify_state(
     if state not in STATES:
         state = "normal"
 
+    ordered = sorted(scores.values(), reverse=True)
+    lead = float(ordered[0]) if ordered else 0.0
+    runner = float(ordered[1]) if len(ordered) > 1 else 0.0
+    margin = max(0.0, lead - runner)
+    lead_name = max(scores, key=lambda name: scores[name]) if scores else "normal"
+    agreement = any(
+        "agrees with relative movement" in cue for cue in cues.get(lead_name, [])
+    )
+    samples, base_conf = baseline_maturity(baseline)
+    temp = scenario_temperature(
+        scenario, baseline, margin=margin, agreement=agreement
+    )
+    probs = tempered_probabilities(scores, temp)
+    held = False
+    # Warm decisions need a clearer lead before leaving normal.
+    if state != "normal" and temp >= TEMPERATURE_HOLD_FROM:
+        need_score = th["strong_score"] * (0.72 + 0.28 * temp)
+        need_margin = 0.18 * temp
+        if (float(score) < need_score or margin < need_margin) and float(score) < (
+            th["strong_score"] + 0.85
+        ):
+            held = True
+            matched = [
+                f"held at normal — temperature {temp:.2f} needs a clearer lead",
+                f"model lead was {state}",
+            ]
+            state = "normal"
+            score = float(score)
+
+    confidence = float(probs.get(state) or 0.0)
+    if held:
+        confidence = min(confidence, 0.55)
+
     return {
         "state": state,
         "score": round(float(score), 2),
         "deviations": percent_deviations(features, baseline),
         "cues": matched,
         "scores": {k: round(v, 2) for k, v in scores.items()},
+        "scenario": scenario,
+        "temperature": temp,
+        "confidence": round(confidence, 3),
+        "baseline_samples": round(samples, 1),
+        "baseline_confidence": round(base_conf, 3),
+        "margin": round(margin, 3),
+        "held_for_confidence": held,
+        "probabilities": {k: round(v, 3) for k, v in probs.items()},
+        "lead_state": lead_name if lead_name in STATES else state,
     }
 
 

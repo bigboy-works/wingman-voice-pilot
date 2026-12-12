@@ -291,6 +291,62 @@ def test_category_alone_does_not_override_opposing_acoustics() -> None:
     assert state == "sad", f"expected sad from acoustics, got {state}"
 
 
+def test_mature_baseline_reports_cooler_temperature() -> None:
+    feats = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    mature = {**BASELINE, "sample_count": 12.0}
+    result = classify_state(feats, mature, TH, transcript="I'm so happy today")
+    assert result["state"] == "happy", result["state"]
+    assert result["temperature"] is not None
+    assert result["confidence"] > 0
+    assert "probabilities" in result
+
+
+def test_young_baseline_is_warmer_than_refined() -> None:
+    feats = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    young = classify_state(
+        feats, {**BASELINE, "sample_count": 2.0}, TH, transcript="I'm so happy today"
+    )
+    refined = classify_state(
+        feats, {**BASELINE, "sample_count": 12.0}, TH, transcript="I'm so happy today"
+    )
+    assert young["temperature"] > refined["temperature"], (
+        young["temperature"],
+        refined["temperature"],
+    )
+    assert young["baseline_confidence"] < refined["baseline_confidence"]
+
+
+def test_live_scenario_is_warmer_than_test() -> None:
+    feats = {
+        "rate": 165.0,
+        "pitch": 200.0,
+        "volume": 0.13,
+        "pitch_stability": 0.18,
+        "volume_spike": 1.85,
+        "volume_fluctuation": 0.35,
+    }
+    baseline = {**BASELINE, "sample_count": 6.0}
+    text = "I'm super frustrated in what you're trying to tell me to do"
+    live = classify_state(feats, baseline, TH, transcript=text, scenario="live")
+    finished = classify_state(feats, baseline, TH, transcript=text, scenario="test")
+    assert live["temperature"] > finished["temperature"]
+    assert live["scenario"] == "live"
+
+
 def main() -> None:
     tests = [
         test_frustrated_keyword_not_sad,
@@ -305,6 +361,9 @@ def main() -> None:
         test_open_ended_question_near_baseline,
         test_uneasy_hedge_stays_nervous,
         test_category_alone_does_not_override_opposing_acoustics,
+        test_mature_baseline_reports_cooler_temperature,
+        test_young_baseline_is_warmer_than_refined,
+        test_live_scenario_is_warmer_than_test,
         test_irritated_keyword_emits_frustrated,
         test_classifier_never_emits_folded_labels,
     ]

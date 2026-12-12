@@ -178,6 +178,7 @@ def finish_enrollment(
             baseline,
             th,
             transcript=take.get("transcript_snippet"),
+            scenario="enrollment",
         )
         predicted = result["state"]
         th, nudge_notes = nudge_thresholds_from_label(
@@ -393,6 +394,7 @@ def render_enrollment_wizard(
                 provisional,
                 st.session_state.thresholds,
                 transcript=snippet,
+                scenario="enrollment",
             )
             predicted = result["state"]
             deviations = result["deviations"]

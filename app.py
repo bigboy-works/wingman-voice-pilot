@@ -257,6 +257,7 @@ def process_live_snapshot(audio_bytes: bytes) -> dict[str, Any] | None:
         features,
         st.session_state.baseline,
         st.session_state.thresholds,
+        scenario="live",
     )
     series = extract_feature_timeseries(
         audio_bytes,
@@ -289,6 +290,7 @@ def process_clip(
         st.session_state.baseline,
         st.session_state.thresholds,
         transcript=snippet,
+        scenario="enroll" if labeled else "test",
     )
     series = extract_feature_timeseries(
         audio_bytes,
@@ -316,7 +318,14 @@ def process_clip(
     )
     st.session_state.trace = st.session_state.trace[-HISTORY_CHART_LIMIT:]
 
-    extra: dict[str, Any] = {"words": words}
+    extra: dict[str, Any] = {
+        "words": words,
+        "temperature": result.get("temperature"),
+        "confidence": result.get("confidence"),
+        "scenario": result.get("scenario"),
+        "held_for_confidence": result.get("held_for_confidence"),
+        "scores": result.get("scores"),
+    }
     if labeled:
         extra["intentional_label"] = True
 

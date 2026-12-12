@@ -323,6 +323,95 @@ def render_aligned_take_monitor(
             )
 
 
+def render_decision_debug(result: dict[str, Any] | None) -> None:
+    """Visual debug of temperature, confidence, and family scores."""
+    if not result or result.get("temperature") is None:
+        return
+    with st.expander("What the model is doing", expanded=True, on_change="rerun") as panel:
+        if not panel.open:
+            return
+        held = bool(result.get("held_for_confidence"))
+        with st.container(horizontal=True):
+            st.metric(
+                "Scenario",
+                str(result.get("scenario") or "test").replace("_", " "),
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Temperature",
+                f"{float(result.get('temperature') or 0.0):.2f}",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Confidence",
+                f"{float(result.get('confidence') or 0.0):.0%}",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Baseline samples",
+                f"{float(result.get('baseline_samples') or 0.0):.0f}",
+                border=True,
+                height="stretch",
+            )
+        st.caption(
+            "Warmer temperature means a less settled baseline, a live partial take, "
+            "or a close call, so the model needs a clearer lead before it commits. "
+            f"Baseline confidence {float(result.get('baseline_confidence') or 0.0):.0%}. "
+            f"Lead margin {float(result.get('margin') or 0.0):.2f}."
+            + (
+                f" Held at normal; the lead was {str(result.get('lead_state') or '').replace('_', ' ')}."
+                if held
+                else " The lead was clear enough to commit."
+            )
+        )
+        scores = result.get("scores") or {}
+        probs = result.get("probabilities") or {}
+        if scores:
+            rows = [
+                {
+                    "family": name.replace("_", " "),
+                    "score": float(scores.get(name) or 0.0),
+                    "share": float(probs.get(name) or 0.0),
+                }
+                for name in scores
+            ]
+            frame = pd.DataFrame(rows)
+            st.echarts_chart(
+                {
+                    "tooltip": {"trigger": "axis"},
+                    "legend": {},
+                    "dataset": {"source": frame},
+                    "xAxis": {"type": "category"},
+                    "yAxis": {"name": "score"},
+                    "series": [
+                        {
+                            "type": "bar",
+                            "name": "score",
+                            "encode": {"x": "family", "y": "score"},
+                        }
+                    ],
+                },
+                height=240,
+                alt="Family scores for this take, higher bars are stronger matches",
+            )
+            st.dataframe(
+                frame,
+                hide_index=True,
+                alt="Family scores and temperature-scaled shares for this take",
+                column_config={
+                    "family": "Family",
+                    "score": st.column_config.NumberColumn("Score", format="%.2f"),
+                    "share": st.column_config.NumberColumn("Share", format="percent"),
+                },
+            )
+        cues = result.get("cues") or []
+        if cues:
+            st.caption("Cues · " + " · ".join(str(c) for c in cues))
+
+
 def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
     last = st.session_state.last_result
     preview = live_preview or st.session_state.get("live_preview")
@@ -439,6 +528,13 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
         state=display_state,
         phrase=phrase,
     )
+
+    debug_result = None
+    if recording and preview:
+        debug_result = preview.get("result")
+    elif last:
+        debug_result = last.get("result")
+    render_decision_debug(debug_result if isinstance(debug_result, dict) else None)
 
     # Secondary: compact history of prior takes (not on the shared seconds axis).
     history = list(st.session_state.get("trace") or [])
