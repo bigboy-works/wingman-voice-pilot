@@ -75,7 +75,7 @@ Switching profile switches this folder context. No raw audio stored.
 ## Admin (local)
 
 - `?admin=1` or sidebar password `wingman` (`WINGMAN_ADMIN_PASSWORD` to override). This is a convenience gate for the owner, not a secret store.  
-- View → **admin**: all profiles, hit rates, **Detection parameters** (per-family gates and thresholds), take browser, per-take JSON  
+- View → **admin**: all profiles, hit rates, **Detection parameters** (per-family gates and thresholds), take browser, per-take JSON. Admin can delete a profile, which also removes its account and sign-in links.  
 
 ## Architecture
 

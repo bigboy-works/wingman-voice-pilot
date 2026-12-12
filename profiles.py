@@ -7,6 +7,7 @@ Data lives under the persistence store, in profiles/<profile_id>/.
 from __future__ import annotations
 
 import re
+import shutil
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -105,6 +106,39 @@ def touch_profile(profile_id: str) -> None:
 
 def profile_has_baseline(profile_id: str) -> bool:
     return (profile_dir(profile_id) / "baseline.json").exists()
+
+
+def delete_profile(profile_id: str) -> None:
+    """Remove one profile, its saved files, and the access records bound to it."""
+    from access import drop_profile_invites
+    from accounts import drop_profile_access
+
+    clean = str(profile_id or "").strip()
+    if not clean or clean != Path(clean).name or clean in {".", ".."}:
+        raise ValueError("That profile cannot be deleted.")
+    root = profiles_root().resolve()
+    target = (root / clean).resolve()
+    if target.parent != root:
+        raise ValueError("That profile cannot be deleted.")
+    if get_profile(clean) is None:
+        raise ValueError("That profile was not found.")
+    if target.exists():
+        if not target.is_dir():
+            raise ValueError("That profile cannot be deleted.")
+        shutil.rmtree(target)
+    with file_lock(index_path()):
+        data = read_json(index_path(), {"profiles": []})
+        profiles = data.get("profiles") if isinstance(data, dict) else []
+        if not isinstance(profiles, list):
+            profiles = []
+        kept = [
+            row
+            for row in profiles
+            if not (isinstance(row, dict) and row.get("id") == clean)
+        ]
+        write_json(index_path(), {"profiles": kept, "updated_at": _utc_now()})
+    drop_profile_access(clean)
+    drop_profile_invites(clean)
 
 
 def clear_profile_baseline(profile_id: str) -> None:

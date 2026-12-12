@@ -155,6 +155,40 @@ class StoreTests(unittest.TestCase):
         stored = (Path(self._tmp.name) / "access" / "login_links.json").read_text(encoding="utf-8")
         self.assertNotIn(token, stored)
 
+    def test_delete_profile_removes_its_files_account_and_links(self) -> None:
+        from accounts import (
+            authenticate,
+            create_account,
+            create_login_link,
+            list_accounts,
+            list_login_links,
+            redeem_login_link,
+        )
+        from persistence import save_baseline, set_profile_context
+        from profiles import create_profile, delete_profile, get_profile, list_profiles, profile_dir
+
+        alex = create_profile("Alex Rivera")
+        sam = create_profile("Sam Lee")
+        set_profile_context(alex["id"])
+        save_baseline({"rate": 120.0})
+        create_account("Alex", "Rivera", "alex.rivera@example.com", "bluebird", alex["id"])
+        token = create_login_link("alex.rivera@example.com", alex["id"], email="alex.rivera@example.com")
+        sam_token = create_login_link("sam.lee@example.com", sam["id"], email="sam.lee@example.com")
+        delete_profile(alex["id"])
+        self.assertIsNone(get_profile(alex["id"]))
+        self.assertFalse(profile_dir(alex["id"]).exists())
+        self.assertEqual([row["id"] for row in list_profiles()], [sam["id"]])
+        self.assertIsNone(authenticate("alex.rivera@example.com", "bluebird"))
+        self.assertIsNone(redeem_login_link(token))
+        self.assertEqual(list_accounts(), [])
+        self.assertEqual([row["profile_id"] for row in list_login_links()], [sam["id"]])
+        opened = redeem_login_link(sam_token)
+        self.assertIsNotNone(opened)
+        self.assertEqual(opened["profile_id"], sam["id"])
+        with self.assertRaises(ValueError):
+            delete_profile("../outside")
+        self.assertIsNotNone(get_profile(sam["id"]))
+
     def test_two_profiles_keep_separate_baselines(self) -> None:
         from persistence import load_baseline, save_baseline, set_profile_context
         from profiles import create_profile

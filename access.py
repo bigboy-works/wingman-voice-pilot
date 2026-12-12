@@ -81,6 +81,18 @@ def bind_invite(code: str, profile_id: str) -> dict[str, Any] | None:
     return None
 
 
+def drop_profile_invites(profile_id: str) -> None:
+    """Remove invite rows bound to this profile."""
+    path = _invites_path()
+    with file_lock(path):
+        rows = [
+            row
+            for row in _load()
+            if not (isinstance(row, dict) and row.get("profile_id") == profile_id)
+        ]
+        _save(rows)
+
+
 def list_invites() -> list[dict[str, Any]]:
     """Invite status for the admin view. Codes themselves are not stored."""
     out = []

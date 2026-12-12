@@ -118,6 +118,26 @@ def create_account(
     return {"name": name, "email": key, "profile_id": profile_id}
 
 
+def drop_profile_access(profile_id: str) -> None:
+    """Remove the account and sign-in links bound to this profile."""
+    accounts_path = _accounts_path()
+    with file_lock(accounts_path):
+        rows = [
+            row
+            for row in _load()
+            if not (isinstance(row, dict) and row.get("profile_id") == profile_id)
+        ]
+        _save(rows)
+    links_path = _links_path()
+    with file_lock(links_path):
+        rows = [
+            row
+            for row in _load_links()
+            if not (isinstance(row, dict) and row.get("profile_id") == profile_id)
+        ]
+        _save_links(rows)
+
+
 def list_accounts() -> list[dict[str, Any]]:
     rows = []
     for row in _load():

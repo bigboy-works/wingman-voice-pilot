@@ -24,7 +24,7 @@ from accounts import (
     valid_email,
 )
 from mailer import mail_configured, send_magic_link
-from profiles import create_profile, get_profile, list_profiles
+from profiles import create_profile, delete_profile, get_profile, list_profiles
 from persistence import (
     compute_admin_aggregates,
     load_all_profiles_history,
@@ -165,6 +165,29 @@ def _login_link_url(token: str) -> str:
     return f"?login={token}"
 
 
+@st.dialog("Delete profile")
+def _confirm_delete_profile(profile_id: str, name: str) -> None:
+    st.write(
+        f"Delete **{name}**? This removes the profile, its saved takes, "
+        "its account, and its sign-in links."
+    )
+    with st.container(horizontal=True):
+        if st.button("Delete profile", type="primary", icon=":material/delete:", key="confirm_delete_profile"):
+            try:
+                delete_profile(profile_id)
+            except ValueError as exc:
+                st.error(str(exc), icon=":material/error:")
+                return
+            if st.session_state.get("profile_id") == profile_id:
+                st.session_state.profile_id = None
+                st.session_state.profile_name = None
+                st.session_state.hydrated = False
+            st.session_state.profile_deleted = name
+            st.rerun()
+        if st.button("Cancel", key="cancel_delete_profile"):
+            st.rerun()
+
+
 def render_admin_view() -> None:
     """Full admin page body — only call when unlocked."""
     st.subheader("Admin insights", anchor=False)
@@ -250,6 +273,25 @@ def render_admin_view() -> None:
         st.caption("No tester accounts yet. Friends create one on the login screen.")
 
     profiles = list_profiles()
+    st.markdown("**Delete a profile**")
+    st.caption("Deleting a profile removes its saved takes, account, and sign-in links.")
+    deleted_name = st.session_state.pop("profile_deleted", None)
+    if deleted_name:
+        st.success(f"Deleted {deleted_name}.", icon=":material/delete:")
+    if profiles:
+        delete_labels = {
+            f"{row['name']} ({row['id']})": row for row in profiles
+        }
+        delete_choice = st.selectbox(
+            "Profile to delete",
+            list(delete_labels),
+            key="delete_profile_choice",
+        )
+        if st.button("Delete profile", icon=":material/delete:", key="start_delete_profile"):
+            chosen = delete_labels[delete_choice]
+            _confirm_delete_profile(str(chosen["id"]), str(chosen["name"]))
+    else:
+        st.caption("No profiles to delete.")
     history = load_all_profiles_history()
 
     profile_options = ["All profiles"] + [
