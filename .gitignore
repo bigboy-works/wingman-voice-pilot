@@ -4,4 +4,4 @@ __pycache__/
 env/
 logs/
 *.csv
-.streamlit/
+.streamlit/secrets.toml

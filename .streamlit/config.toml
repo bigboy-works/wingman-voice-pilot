@@ -1,0 +1,35 @@
+# Clinical instrument theme — cool neutrals, teal monitor accent (not purple/cream).
+# .streamlit/secrets.toml stays local-only; this config is safe to commit.
+
+[theme]
+base = "light"
+primaryColor = "#0d9488"
+backgroundColor = "#f1f5f7"
+secondaryBackgroundColor = "#e2e8f0"
+textColor = "#0f172a"
+linkColor = "#0f766e"
+borderColor = "#94a3b8"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "0.35rem"
+buttonRadius = "0.35rem"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+headingFont = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@500;600;700&display=swap"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap"
+baseFontSize = 15
+chartCategoricalColors = ["#0d9488", "#0369a1", "#b45309", "#be123c", "#475569", "#7c3aed"]
+
+greenColor = "#0d9488"
+blueColor = "#0369a1"
+orangeColor = "#b45309"
+redColor = "#be123c"
+yellowColor = "#ca8a04"
+violetColor = "#7c3aed"
+
+[theme.sidebar]
+backgroundColor = "#e8eef2"
+secondaryBackgroundColor = "#dbe4ea"
+borderColor = "#94a3b8"
+
+[server]
+headless = false

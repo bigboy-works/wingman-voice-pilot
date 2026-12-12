@@ -1,6 +1,6 @@
-streamlit
-librosa
+streamlit>=1.68
+librosa>=0.11
 soundfile
 numpy
 pandas
-plotly
+faster-whisper

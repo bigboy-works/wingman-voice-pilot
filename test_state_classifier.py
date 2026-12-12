@@ -1,0 +1,325 @@
+"""Regression checks for sad / frustrated polarity (no pytest required)."""
+
+from __future__ import annotations
+
+from state_classifier import classify_state, default_thresholds
+
+# Youth-ish higher pitch baseline — mild dips must not look "sad".
+BASELINE = {
+    "rate": 140.0,
+    "pitch": 180.0,
+    "volume": 0.10,
+    "pitch_stability": 0.10,
+    "volume_spike": 1.3,
+    "volume_fluctuation": 0.3,
+}
+TH = default_thresholds()
+
+
+def _run(features: dict, transcript: str | None = None) -> str:
+    return classify_state(features, BASELINE, TH, transcript=transcript)["state"]
+
+
+def test_frustrated_keyword_not_sad() -> None:
+    """High energy + saying 'frustrated' must not land on sad."""
+    feats = {
+        "rate": 165.0,
+        "pitch": 200.0,
+        "volume": 0.13,
+        "pitch_stability": 0.18,
+        "volume_spike": 1.85,
+        "volume_fluctuation": 0.35,
+    }
+    tr = "I'm super frustrated in what you're trying to tell me to do"
+    state = _run(feats, tr)
+    assert state == "frustrated", f"expected frustrated, got {state}"
+    assert state != "sad"
+
+
+def test_frustrated_keyword_beats_weak_low_cues() -> None:
+    """Strong 'frustrated' token beats mild below-baseline dips (youth skew)."""
+    feats = {
+        "rate": 128.0,
+        "pitch": 160.0,
+        "volume": 0.085,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.4,
+        "volume_fluctuation": 0.28,
+    }
+    state = _run(feats, "I'm frustrated with this")
+    assert state == "frustrated", f"expected frustrated, got {state}"
+
+
+def test_true_sad_low_arousal_triad() -> None:
+    """Clear low pitch + soft + slow → sad."""
+    feats = {
+        "rate": 100.0,
+        "pitch": 130.0,
+        "volume": 0.05,
+        "pitch_stability": 0.06,
+        "volume_spike": 1.05,
+        "volume_fluctuation": 0.15,
+    }
+    state = _run(feats, "I feel so sad and lonely")
+    assert state == "sad", f"expected sad, got {state}"
+
+
+def test_mild_dip_not_sad() -> None:
+    """Slightly below a high youth baseline is not sad without a triad."""
+    feats = {
+        "rate": 132.0,
+        "pitch": 168.0,
+        "volume": 0.088,
+        "pitch_stability": 0.10,
+        "volume_spike": 1.25,
+        "volume_fluctuation": 0.28,
+    }
+    state = _run(feats, "okay sure whatever")
+    assert state != "sad", f"mild dip should not be sad, got {state}"
+
+
+def test_failed_pitch_not_sad() -> None:
+    """Missing F0 must not be treated as low pitch → sad."""
+    feats = {
+        "rate": 150.0,
+        "pitch": 0.0,
+        "volume": 0.12,
+        "pitch_stability": 0.0,
+        "volume_spike": 1.7,
+        "volume_fluctuation": 0.32,
+    }
+    state = _run(feats, "this is so frustrating")
+    assert state != "sad", f"failed pitch must not yield sad, got {state}"
+    assert state == "frustrated", f"expected frustrated, got {state}"
+
+
+def test_happy_still_wins_bright() -> None:
+    feats = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    state = _run(feats, "I'm so happy today")
+    assert state == "happy", f"expected happy, got {state}"
+
+
+def test_families_include_open_ended() -> None:
+    from state_classifier import DESIGN_STATES, STATES, canonicalize_state
+
+    expected = (
+        "normal",
+        "happy",
+        "rushed",
+        "frustrated",
+        "nervous",
+        "open_ended",
+        "fatigued",
+        "sad",
+    )
+    assert STATES == expected
+    assert DESIGN_STATES == expected
+    aliases = {
+        "calm": "normal",
+        "focused": "normal",
+        "confident": "normal",
+        "excited": "happy",
+        "playful": "happy",
+        "hurried": "rushed",
+        "impatient": "rushed",
+        "irritated": "frustrated",
+        "stressed": "nervous",
+        "anxious": "nervous",
+        "uncertain": "open_ended",
+        "hedging": "open_ended",
+        "resigned": "fatigued",
+        "flat": "fatigued",
+        "depressed": "sad",
+    }
+    for old, family in aliases.items():
+        assert canonicalize_state(old) == family, old
+        assert old not in STATES
+
+
+def test_irritated_keyword_emits_frustrated() -> None:
+    feats = {
+        "rate": 158.0,
+        "pitch": 198.0,
+        "volume": 0.125,
+        "pitch_stability": 0.17,
+        "volume_spike": 1.7,
+        "volume_fluctuation": 0.33,
+    }
+    state = _run(feats, "I'm so irritated with this")
+    assert state == "frustrated", f"expected frustrated, got {state}"
+    assert state != "irritated"
+
+
+def test_classifier_never_emits_folded_labels() -> None:
+    from state_classifier import STATES
+
+    samples = [
+        (
+            {
+                "rate": 165.0,
+                "pitch": 200.0,
+                "volume": 0.13,
+                "pitch_stability": 0.18,
+                "volume_spike": 1.85,
+                "volume_fluctuation": 0.35,
+            },
+            "hurry I'm late",
+        ),
+        (
+            {
+                "rate": 100.0,
+                "pitch": 130.0,
+                "volume": 0.05,
+                "pitch_stability": 0.06,
+                "volume_spike": 1.05,
+                "volume_fluctuation": 0.15,
+            },
+            "I feel depressed",
+        ),
+    ]
+    for feats, text in samples:
+        state = _run(feats, text)
+        assert state in STATES, state
+
+
+def test_depressed_merged_no_score_key() -> None:
+    """Sad/depressed merge: scores never include 'depressed'; polarity gate safe."""
+    from state_classifier import STATES, DESIGN_STATES, canonicalize_state
+
+    assert "depressed" not in STATES
+    assert "depressed" not in DESIGN_STATES
+    assert canonicalize_state("depressed") == "sad"
+
+    # Bright path hits the happy→sad polarity suppress (formerly KeyError).
+    bright = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    result = classify_state(bright, BASELINE, TH, transcript="I'm so happy today")
+    assert "depressed" not in result["scores"]
+    assert "sad" in result["scores"]
+    assert result["state"] == "happy"
+
+    # Former depressed wording should nudge sad, not a missing key.
+    low = {
+        "rate": 100.0,
+        "pitch": 130.0,
+        "volume": 0.05,
+        "pitch_stability": 0.06,
+        "volume_spike": 1.05,
+        "volume_fluctuation": 0.15,
+    }
+    low_result = classify_state(
+        low, BASELINE, TH, transcript="I feel depressed and empty"
+    )
+    assert "depressed" not in low_result["scores"]
+    assert low_result["state"] == "sad"
+
+
+def test_positive_category_combines_with_bright_delivery() -> None:
+    """Reinforcing language plus brighter pitch/volume supports happy."""
+    from state_classifier import classify_transcript_categories
+
+    feats = {
+        "rate": 155.0,
+        "pitch": 210.0,
+        "volume": 0.13,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.35,
+        "volume_fluctuation": 0.28,
+    }
+    text = "That helps a lot, much better, thank you"
+    cats = classify_transcript_categories(text)
+    assert "positive_reinforcing_upbeat" in cats["matches"]
+    state = _run(feats, text)
+    assert state == "happy", f"expected happy, got {state}"
+
+
+def test_open_ended_question_near_baseline() -> None:
+    """A settled question is open-ended, including uncertain wording."""
+    feats = {
+        "rate": 138.0,
+        "pitch": 182.0,
+        "volume": 0.101,
+        "pitch_stability": 0.10,
+        "volume_spike": 1.28,
+        "volume_fluctuation": 0.29,
+    }
+    result = classify_state(
+        feats, BASELINE, TH, transcript="What do you think we should try next?"
+    )
+    assert result["state"] == "open_ended", f"expected open_ended, got {result['state']}"
+    assert any("open-ended exploration" in c for c in result["cues"])
+
+
+def test_uneasy_hedge_stays_nervous() -> None:
+    """Hedges with uneasy delivery stay nervous rather than open-ended."""
+    feats = {
+        "rate": 158.0,
+        "pitch": 205.0,
+        "volume": 0.09,
+        "pitch_stability": 0.22,
+        "volume_spike": 1.4,
+        "volume_fluctuation": 0.48,
+    }
+    state = _run(feats, "I'm not sure, I'm worried this is wrong")
+    assert state == "nervous", f"expected nervous, got {state}"
+
+
+def test_category_alone_does_not_override_opposing_acoustics() -> None:
+    """Positive words on a clear low-arousal triad should not become happy."""
+    feats = {
+        "rate": 100.0,
+        "pitch": 130.0,
+        "volume": 0.05,
+        "pitch_stability": 0.06,
+        "volume_spike": 1.05,
+        "volume_fluctuation": 0.15,
+    }
+    state = _run(feats, "great wonderful awesome")
+    assert state == "sad", f"expected sad from acoustics, got {state}"
+
+
+def main() -> None:
+    tests = [
+        test_frustrated_keyword_not_sad,
+        test_frustrated_keyword_beats_weak_low_cues,
+        test_true_sad_low_arousal_triad,
+        test_mild_dip_not_sad,
+        test_failed_pitch_not_sad,
+        test_happy_still_wins_bright,
+        test_depressed_merged_no_score_key,
+        test_families_include_open_ended,
+        test_positive_category_combines_with_bright_delivery,
+        test_open_ended_question_near_baseline,
+        test_uneasy_hedge_stays_nervous,
+        test_category_alone_does_not_override_opposing_acoustics,
+        test_irritated_keyword_emits_frustrated,
+        test_classifier_never_emits_folded_labels,
+    ]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+            print(f"ok  {fn.__name__}")
+        except AssertionError as exc:
+            failed += 1
+            print(f"FAIL {fn.__name__}: {exc}")
+    if failed:
+        raise SystemExit(f"{failed} regression(s) failed")
+    print(f"all {len(tests)} passed")
+
+
+if __name__ == "__main__":
+    main()

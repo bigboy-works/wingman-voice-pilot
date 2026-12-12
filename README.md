@@ -1,20 +1,80 @@
 # Wingman Voice Pilot
 
-Local Streamlit prototype for live rate/pitch/volume detection, baseline-relative state classification, and calibration loop visualization.
+Multi-person local Streamlit prototype: **pick a profile** → auto **enrollment** if no baseline → **ECG-style live monitor**. Shared machine, separate baselines.
 
 ## Quick start
+
 ```bash
-pip install -r requirements.txt
-streamlit run app.py
+cd /Users/scottstanley/Code/wingman-voice-pilot
+uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/streamlit run app.py
 ```
 
-## Current scope
-- Mic or file input
-- Feature extraction (rate, pitch, volume)
-- Running baseline
-- Simple state rules (rushed / nervous / flat / normal)
-- Live gauges + timeline
-- Agent call + calibration panel
-- Full CSV logging
+## Tester flow (profile-first)
 
-Design notes live in `design-notes.md`. Companion Google Doc holds longer narrative.
+1. **Who’s testing?** — Pick an existing profile or create one by name.  
+2. **No baseline?** — Straight into enrollment. Each phrase shows **Speak: …** in large type (Neutral / Frustrated / Rushed) *before* you record.  
+3. **Baseline exists?** — Live monitor for that profile.  
+4. **Record** — Big labeled **Start recording** → speak → big labeled **Stop recording** (or **Cancel**). No tiny mic/delete icons.  
+5. After **frustrated** or **rushed** takes only: **Did we hear that right?** (Yes / No / Skip). Neutral baseline lines never ask that.  
+6. After baseline: primary **Enroll | Test** control (not sidebar).  
+7. **Enroll** — tap one of the family pills (normal, happy, rushed, frustrated, nervous, open-ended, fatigued, sad) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary).  
+8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. **Correct this take** lives here and offers the same families.  
+9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz).  
+10. **Switch profile** from the sidebar when the next person sits down.  
+11. **Re-enroll** from **Settings → Re-enroll baseline** (clears this profile’s baseline and restarts the wizard).
+
+### Enrollment phrases (edit in `enrollment.py`)
+
+1. Everyday pace — **Neutral · everyday pace** (baseline)  
+2. Neutral narration — **Neutral · everyday pace** (baseline)  
+3. Steady read — **Neutral · everyday pace** (baseline)  
+4. Frustrated take — **Frustrated** (styled; feedback after)  
+5. Rushed take — **Rushed / impatient** (styled; feedback after)  
+
+Need ≥2 recorded neutrals to lock a baseline.
+
+## Where data lives
+
+```
+logs/profiles/
+  index.json                 # name ↔ id
+  <profile_id>/
+    profile.json
+    baseline.json
+    history.json             # takes + feedback
+    calibration.json
+    thresholds.json
+```
+
+Switching profile switches this folder context. No raw audio stored.
+
+## Admin (local)
+
+- `?admin=1` or sidebar password `wingman` (`WINGMAN_ADMIN_PASSWORD` to override)  
+- View → **admin**: all profiles, hit rates, **Detection parameters** (per-family gates and thresholds), take browser, per-take JSON  
+
+## Architecture
+
+| Module | Role |
+|--------|------|
+| `app.py` | Thin shell + routing |
+| `profile_gate.py` | First-screen pick/create profile |
+| `profiles.py` | Profile index + folders |
+| `enrollment.py` | Scripted baseline wizard |
+| `record_controls.py` | CCv2 MediaRecorder — large Start / Stop text buttons |
+| `monitor_charts.py` | ECG ECharts monitor |
+| `feedback_ui.py` | Was that right? |
+| `admin_view.py` | Gated multi-profile insights |
+| `persistence.py` | Profile-scoped JSON logs |
+| `voice_features.py` / `state_classifier.py` / `whisper_transcribe.py` | Signal path |
+
+## Limitations
+
+- Clip-based mic (custom Start/Stop recorder, not continuous streaming).  
+- Whisper optional; first load downloads weights.  
+- Local password / query gate only — not production auth.  
+
+## Design notes
+
+See `design-notes.md`.

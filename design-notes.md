@@ -1,8 +1,26 @@
 # Design Notes (living)
 
+- Profile-first on shared machines: pick/create name → per-profile logs
+- Auto-enrollment when profile has no baseline; live monitor when it does
+- Re-enroll only from intentional Settings action
+- Big labeled Start recording / Stop recording via CCv2 MediaRecorder (no ambiguous mic icons)
 - Baseline-relative detection (not absolute thresholds)
-- Temporary memory for new signals before promotion
-- Same signals used for user state *and* feedback on agent adjustments
-- Abstract inferences; do not quote raw speech
-- Lean: cheap small models for the extraction + rule loop
-- Visual monitor shows gauges, state badge, and closed calibration cycle
+- Classic enrollment wizard (scripted phrases in enrollment.py)
+- Most enrollment phrases neutral → baseline; 1–2 instructed styles → early calibration
+- One-tap “was that right?” on labeled takes; admin multi-profile telemetry
+- Abstract inferences; do not store raw speech long-term
+- Router families (classifier + Enroll pills): normal, happy, rushed, frustrated, nervous, open_ended, fatigued, sad
+- Folds: calm/focused/confident → normal; excited/playful → happy; hurried/impatient → rushed; irritated → frustrated; stressed/anxious → nervous; uncertain/hedging → open_ended; resigned/flat → fatigued; depressed → sad
+- Lexical categories (not per-state word lists): positive reinforcing and upbeat → happy; friction or complaint → frustrated; urgency or time pressure → rushed; open-ended exploration → open_ended; uneasy hedge → nervous when delivery is uneasy, otherwise open_ended; low energy or withdrawal → fatigued; hurt or low mood → sad
+- Category scores combine with relative distance from the personal baseline. Agreement with that movement weighs more than the words alone.
+- Legacy labels canonicalize via `LEGACY_STATE_ALIASES` / `canonicalize_state` in `state_classifier.py`
+- Detection parameters: `DEFAULT_THRESHOLDS`, `FAMILY_RULES`, `LEXICAL_CATEGORIES`, `LEXICAL_BOOST_PER_HIT`, `LEXICAL_CAP`, `LEXICAL_STRONG_BOOST`, `LEXICAL_PENALTY` in `state_classifier.py`. Admin view shows the current values under **Detection parameters**.
+- Happy vs sad polarity: bright pitch/volume/rate → happy; low pitch + soft + slow (+ flat/withdrawn) → sad (failed F0 ≠ sad)
+- Enroll UI: primary badge = tapped label; Test UI: primary = model guess
+- Light lexical cues: compact category maps (`LEXICAL_CATEGORIES`) classify Whisper text on the current take only; acoustics remain primary. A category weighs more when relative rate, pitch, and volume movement agrees. Aligns loosely with known prosody correlates (higher F0/energy ↔ high-arousal positive; lower F0/energy/rate ↔ sad) — heuristic, not a trained SER model
+- Post-baseline primary modes: Enroll | Test (segmented_control). Enroll = equal-grid pills + human notes; Test = soundbite + correction
+- Live monitor ECG chart: Rate/Pitch/Volume % vs baseline (symbols visible on sparse takes)
+- Monitor: current take on shared **seconds into take** axis for ECG + words (clock time dropped); earlier takes in a summary expander
+- Features: volume = RMS on natural-gain audio; pitch = F0 on peak-normalized audio; rate = onset density (+ optional transcript WPM) — separate estimators
+- Live-while-recording: CCv2 streams ~1 Hz trailing-window snapshots → live metrics/badge/chart (no Whisper mid-take)
+- Take correction: “That was normal” blends baseline; other states labeled-calibrate

@@ -1,0 +1,466 @@
+"""ECG / flight-instrument ECharts monitor — seconds-into-take alignment."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+import streamlit as st
+
+from state_classifier import STATE_COLORS, STATE_ICONS, canonicalize_state
+from whisper_transcribe import normalize_word_token, split_phrase_tokens, words_to_phrase
+
+# Shared left/right grid so ECG + word strip line up visually.
+_GRID_LEFT = 56
+_GRID_RIGHT = 28
+
+
+def format_seconds_label(seconds: float) -> str:
+    """Human seconds label — never timedelta / ISO codes."""
+    s = max(float(seconds), 0.0)
+    if s < 10:
+        return f"{s:.1f}s"
+    return f"{s:.0f}s"
+
+
+def _state_band(state: str) -> str:
+    return {
+        "frustrated": "rgba(220, 38, 38, 0.12)",
+        "rushed": "rgba(234, 88, 12, 0.10)",
+        "nervous": "rgba(202, 138, 4, 0.10)",
+        "open_ended": "rgba(13, 148, 136, 0.10)",
+        "fatigued": "rgba(37, 99, 235, 0.08)",
+        "sad": "rgba(124, 58, 237, 0.08)",
+        "happy": "rgba(250, 204, 21, 0.12)",
+        "normal": "rgba(13, 148, 136, 0.06)",
+        "warming_up": "rgba(148, 163, 184, 0.06)",
+    }.get(canonicalize_state(state), "rgba(13, 148, 136, 0.06)")
+
+
+def take_series_dataframe(points: list[dict[str, Any]]) -> pd.DataFrame:
+    """Wide frame: seconds into take → Rate/Pitch/Volume %."""
+    rows = []
+    for p in points:
+        rows.append(
+            {
+                "t_s": float(p.get("t_s") or 0.0),
+                "Rate %": float(p.get("rate_pct") or 0.0),
+                "Pitch %": float(p.get("pitch_pct") or 0.0),
+                "Volume %": float(p.get("volume_pct") or 0.0),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def monitor_option_seconds(
+    df: pd.DataFrame,
+    state: str,
+    *,
+    duration_s: float,
+) -> dict[str, Any]:
+    """ECG traces on a continuous 0…duration seconds axis."""
+    n = len(df)
+    show_symbol = n < 4
+    symbol_size = 9 if n < 4 else 4
+
+    y_values: list[float] = []
+    if not df.empty:
+        for col in ("Rate %", "Pitch %", "Volume %"):
+            if col in df.columns:
+                y_values.extend(float(v) for v in df[col].tolist())
+    y_min = min(y_values) if y_values else -10.0
+    y_max = max(y_values) if y_values else 10.0
+    pad = max(8.0, (y_max - y_min) * 0.18)
+    span = max(float(duration_s), float(df["t_s"].max()) if not df.empty else 0.5, 0.5)
+    # Explicit [seconds, value] pairs — shared value axis with the word strip.
+    xs = [float(v) for v in df["t_s"].tolist()] if not df.empty else []
+    rate = [[xs[i], float(df["Rate %"].iloc[i])] for i in range(len(xs))]
+    pitch = [[xs[i], float(df["Pitch %"].iloc[i])] for i in range(len(xs))]
+    volume = [[xs[i], float(df["Volume %"].iloc[i])] for i in range(len(xs))]
+
+    return {
+        "animation": False,
+        "backgroundColor": "transparent",
+        "legend": {
+            "data": ["Rate %", "Pitch %", "Volume %"],
+            "top": 4,
+            "textStyle": {"fontFamily": "IBM Plex Mono, monospace", "fontSize": 11},
+        },
+        "tooltip": {
+            "trigger": "axis",
+            "valueFormatter": "{c}%",
+        },
+        "grid": {
+            "left": _GRID_LEFT,
+            "right": _GRID_RIGHT,
+            "top": 40,
+            "bottom": 40,
+        },
+        "xAxis": {
+            "type": "value",
+            "min": 0,
+            "max": round(span, 2),
+            "name": "seconds into take",
+            "nameLocation": "middle",
+            "nameGap": 28,
+            "nameTextStyle": {"fontFamily": "IBM Plex Mono, monospace", "fontSize": 11},
+            "axisLine": {"lineStyle": {"color": "#94a3b8"}},
+            "axisLabel": {
+                "formatter": "{value}s",
+                "fontFamily": "IBM Plex Mono, monospace",
+                "fontSize": 10,
+            },
+            "splitLine": {"show": False},
+        },
+        "yAxis": {
+            "type": "value",
+            "name": "% vs baseline",
+            "nameTextStyle": {"fontFamily": "IBM Plex Mono, monospace", "fontSize": 11},
+            "splitLine": {"lineStyle": {"color": "#cbd5e1", "type": "dashed"}},
+            "axisLabel": {
+                "formatter": "{value}%",
+                "fontFamily": "IBM Plex Mono, monospace",
+                "fontSize": 10,
+            },
+            "min": y_min - pad,
+            "max": y_max + pad * 0.5,
+            "scale": True,
+        },
+        "series": [
+            {
+                "name": "Rate %",
+                "type": "line",
+                "showSymbol": show_symbol,
+                "symbolSize": symbol_size,
+                "smooth": False,
+                "data": rate,
+                "lineStyle": {"width": 2, "color": "#0d9488"},
+                "itemStyle": {"color": "#0d9488"},
+                "markLine": {
+                    "symbol": "none",
+                    "label": {"formatter": "baseline", "position": "insideEndTop"},
+                    "lineStyle": {"type": "solid", "color": "#64748b", "width": 1},
+                    "data": [{"yAxis": 0}],
+                },
+                "markArea": {
+                    "silent": True,
+                    "itemStyle": {"color": _state_band(state)},
+                    "data": [[{"yAxis": -80}, {"yAxis": 80}]],
+                },
+            },
+            {
+                "name": "Pitch %",
+                "type": "line",
+                "showSymbol": show_symbol,
+                "symbolSize": symbol_size,
+                "smooth": False,
+                "data": pitch,
+                "lineStyle": {"width": 2, "color": "#0369a1"},
+                "itemStyle": {"color": "#0369a1"},
+            },
+            {
+                "name": "Volume %",
+                "type": "line",
+                "showSymbol": show_symbol,
+                "symbolSize": symbol_size,
+                "smooth": False,
+                "data": volume,
+                "lineStyle": {"width": 2, "color": "#b45309"},
+                "itemStyle": {"color": "#b45309"},
+            },
+        ],
+    }
+
+
+def _clean_timed_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for w in words:
+        token = normalize_word_token(w.get("word"))
+        if not token:
+            continue
+        try:
+            start = float(w.get("start") or 0.0)
+            end = float(w.get("end") or start)
+        except (TypeError, ValueError):
+            start, end = 0.0, 0.0
+        cleaned.append({"word": token, "start": start, "end": max(end, start)})
+    return cleaned
+
+
+def word_timeline_option(
+    words: list[dict[str, Any]],
+    *,
+    duration_s: float,
+) -> dict[str, Any] | None:
+    """
+    Word strip on the SAME 0…duration value axis as the ECG.
+
+    Looking straight up from a word hits rate/pitch/volume at that second.
+    """
+    cleaned = _clean_timed_words(words)
+    if not cleaned:
+        return None
+
+    span = max(float(duration_s), max(float(w["end"]) for w in cleaned), 0.5)
+    step = 1 if len(cleaned) <= 14 else max(1, len(cleaned) // 12)
+    points: list[dict[str, Any]] = []
+    for i, w in enumerate(cleaned):
+        if i % step != 0 and i != len(cleaned) - 1:
+            continue
+        points.append(
+            {
+                "value": [float(w["start"]), 1],
+                "name": w["word"],
+            }
+        )
+
+    return {
+        "animation": False,
+        "backgroundColor": "transparent",
+        "grid": {
+            "left": _GRID_LEFT,
+            "right": _GRID_RIGHT,
+            "top": 24,
+            "bottom": 36,
+        },
+        "xAxis": {
+            "type": "value",
+            "min": 0,
+            "max": round(span, 2),
+            "name": "seconds into take",
+            "nameLocation": "middle",
+            "nameGap": 28,
+            "nameTextStyle": {"fontFamily": "IBM Plex Mono, monospace", "fontSize": 11},
+            "axisLine": {"lineStyle": {"color": "#94a3b8"}},
+            "axisLabel": {
+                "formatter": "{value}s",
+                "fontFamily": "IBM Plex Mono, monospace",
+                "fontSize": 10,
+            },
+            "splitLine": {"show": False},
+        },
+        "yAxis": {
+            "type": "value",
+            "min": 0,
+            "max": 2,
+            "show": False,
+        },
+        "tooltip": {"trigger": "item", "formatter": "{b}"},
+        "series": [
+            {
+                "type": "scatter",
+                "name": "word",
+                "symbolSize": 10,
+                "data": points,
+                "itemStyle": {"color": "#475569"},
+                "label": {
+                    "show": True,
+                    "formatter": "{b}",
+                    "position": "top",
+                    "color": "#0f172a",
+                    "fontFamily": "IBM Plex Sans, sans-serif",
+                    "fontSize": 12,
+                    "distance": 6,
+                },
+            }
+        ],
+    }
+
+
+def render_aligned_take_monitor(
+    *,
+    series_points: list[dict[str, Any]],
+    duration_s: float,
+    words: list[dict[str, Any]],
+    state: str,
+    phrase: str | None = None,
+) -> None:
+    """ECG + word strip sharing one 0…duration seconds domain."""
+    if not series_points and not words:
+        st.info(
+            "Traces appear after each mic take. Speak, stop recording, and the "
+            "monitor updates along seconds into that take.",
+            icon=":material/ecg:",
+        )
+        return
+
+    span = max(
+        float(duration_s or 0.0),
+        max((float(p.get("t_s") or 0.0) for p in series_points), default=0.0),
+        max((float(w.get("end") or w.get("start") or 0.0) for w in words), default=0.0),
+        0.5,
+    )
+
+    if series_points:
+        df = take_series_dataframe(series_points)
+        takeaway = (
+            f"Take traces over {span:.1f}s; "
+            f"rate {df['Rate %'].iloc[-1]:+.0f}%, "
+            f"pitch {df['Pitch %'].iloc[-1]:+.0f}%, "
+            f"volume {df['Volume %'].iloc[-1]:+.0f}% vs baseline"
+        )
+        st.echarts_chart(
+            monitor_option_seconds(df, state, duration_s=span),
+            height=300,
+            key="voice_monitor_chart",
+            alt=takeaway,
+        )
+    else:
+        st.caption("Acoustic traces will fill in for this take.")
+
+    cleaned = _clean_timed_words(words)
+    display_phrase = phrase or words_to_phrase(cleaned)
+    if display_phrase:
+        st.caption(f"Words · {display_phrase}")
+    if cleaned:
+        strip = word_timeline_option(cleaned, duration_s=span)
+        if strip:
+            st.echarts_chart(
+                strip,
+                height=120,
+                key="voice_word_strip",
+                alt=f"Words aligned to seconds into the take: {display_phrase}",
+            )
+
+
+def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
+    last = st.session_state.last_result
+    preview = live_preview or st.session_state.get("live_preview")
+    recording = bool(st.session_state.get("is_recording"))
+
+    enrolled_label: str | None = None
+    model_state = "warming_up"
+
+    if recording and preview:
+        model_state = (preview.get("result") or {}).get("state", "warming_up")
+        score = (preview.get("result") or {}).get("score")
+        cues = (preview.get("result") or {}).get("cues") or []
+        deviations = (preview.get("result") or {}).get("deviations")
+        series_points = list(preview.get("series_points") or [])
+        duration_s = float(preview.get("duration_s") or 0.0)
+        words: list[dict[str, Any]] = []
+        phrase = None
+    else:
+        model_state = (last or {}).get("result", {}).get("state", "warming_up")
+        score = (last or {}).get("result", {}).get("score")
+        cues = (last or {}).get("result", {}).get("cues") or []
+        deviations = (last or {}).get("result", {}).get("deviations") if last else None
+        series_points = list((last or {}).get("series_points") or [])
+        duration_s = float(
+            ((last or {}).get("features") or {}).get("duration_s")
+            or (last or {}).get("duration_s")
+            or 0.0
+        )
+        words = list((last or {}).get("words") or [])
+        phrase = (last or {}).get("transcript_snippet") or None
+        # Intentional Enroll takes: tapped label wins the badge, not the model.
+        raw_label = (last or {}).get("labeled")
+        if raw_label:
+            enrolled_label = str(raw_label)
+        if not words and phrase:
+            tokens = split_phrase_tokens(str(phrase))
+            n = max(len(tokens), 1)
+            dur = duration_s or float(n)
+            words = [
+                {
+                    "word": tok,
+                    "start": round(i * dur / n, 2),
+                    "end": round((i + 1) * dur / n, 2),
+                }
+                for i, tok in enumerate(tokens)
+            ]
+
+    if st.session_state.baseline is None:
+        model_state = "warming_up"
+        enrolled_label = None
+
+    # Badge / chart band: enrolled label when present; else model prediction.
+    # Canonicalize so folded / legacy labels display as their family.
+    display_state = canonicalize_state(enrolled_label or model_state)
+    if enrolled_label:
+        enrolled_label = canonicalize_state(enrolled_label)
+    model_state = canonicalize_state(model_state)
+    color = STATE_COLORS.get(display_state, "gray")
+    icon = STATE_ICONS.get(display_state, ":material/monitor_heart:")
+
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.markdown("**Voice monitor**")
+        if enrolled_label:
+            st.badge(
+                f"Enrolled as: {enrolled_label.replace('_', ' ')}",
+                icon=icon,
+                color=color,
+            )
+            if model_state and model_state not in ("warming_up", enrolled_label):
+                guess_color = STATE_COLORS.get(model_state, "gray")
+                guess_icon = STATE_ICONS.get(model_state, ":material/psychology:")
+                st.badge(
+                    f"Model would have said: {model_state.replace('_', ' ')}",
+                    icon=guess_icon,
+                    color=guess_color,
+                )
+        else:
+            st.badge(display_state.replace("_", " "), icon=icon, color=color)
+        if recording:
+            st.badge("live", icon=":material/fiber_manual_record:", color="red")
+        if score is not None and not enrolled_label:
+            st.caption(f"Score {score} · " + ", ".join(cues))
+        elif enrolled_label and score is not None:
+            st.caption(
+                f"Model score {score} · " + (", ".join(cues) if cues else "no cues")
+            )
+
+    show_dev = deviations if (st.session_state.baseline and deviations) else None
+    if show_dev:
+        with st.container(horizontal=True):
+            st.metric(
+                "Rate vs baseline",
+                f"{show_dev['rate_pct']:+.1f}%",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Pitch vs baseline",
+                f"{show_dev['pitch_pct']:+.1f}%",
+                border=True,
+                height="stretch",
+            )
+            st.metric(
+                "Volume vs baseline",
+                f"{show_dev['volume_pct']:+.1f}%",
+                border=True,
+                height="stretch",
+            )
+
+    render_aligned_take_monitor(
+        series_points=series_points,
+        duration_s=duration_s,
+        words=words,
+        state=display_state,
+        phrase=phrase,
+    )
+
+    # Secondary: compact history of prior takes (not on the shared seconds axis).
+    history = list(st.session_state.get("trace") or [])
+    if len(history) > 1 and not recording:
+        hist = st.expander("Earlier takes (summary)", on_change="rerun")
+        if hist.open:
+            with hist:
+                rows = []
+                for i, point in enumerate(history[:-1], start=1):
+                    rows.append(
+                        {
+                            "take": i,
+                            "rate_%": point.get("rate_pct"),
+                            "pitch_%": point.get("pitch_pct"),
+                            "vol_%": point.get("volume_pct"),
+                            "state": point.get("state"),
+                            "words": (point.get("transcript") or "")[:40],
+                        }
+                    )
+                if rows:
+                    st.dataframe(
+                        pd.DataFrame(rows),
+                        hide_index=True,
+                        alt="Summary of earlier takes versus baseline",
+                    )
