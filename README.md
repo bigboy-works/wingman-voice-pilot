@@ -12,14 +12,14 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 ## Tester flow (profile-first)
 
-After sign-in, the left sidebar has **Get started**, **Enroll**, and **Test**. Get started explains the steps and holds the first baseline recording.
+After sign-in, **Get started**, **Enroll**, and **Test** sit at the top of the page and again above the page content. Get started explains the steps and holds the first baseline recording. The sign-in screen names that first screen.
 
 1. **Who’s testing?** — Pick an existing profile or create one with a first and last name.  
 2. **No baseline?** — Straight into enrollment. Each phrase shows **Speak: …** in large type (Neutral / Frustrated / Rushed) *before* you record.  
 3. **Baseline exists?** — Live monitor for that profile.  
 4. **Record** — Big labeled **Start recording** → speak → big labeled **Stop recording** (or **Cancel**). No tiny mic/delete icons.  
 5. After **frustrated** or **rushed** takes only: **Did we hear that right?** (Yes / No / Skip). Neutral baseline lines never ask that.  
-6. After baseline: open **Enroll** or **Test** from the left sidebar.  
+6. After baseline: open **Enroll** or **Test** from the page navigation.  
 7. **Enroll** — tap one of the family pills (normal, happy, rushed, frustrated, nervous, open-ended, sad) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary).  
 8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. **Correct this take** lives here and offers the same families.  
 9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz). Mean volume is judged against the current microphone’s baseline. A new mic asks for a normal take before volume counts fully.  

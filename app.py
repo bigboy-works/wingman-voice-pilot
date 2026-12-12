@@ -1136,12 +1136,27 @@ def _show_admin() -> bool:
     )
 
 
+def render_page_nav() -> None:
+    """Page links in the main column, so Get started, Enroll, and Test stay visible."""
+    links = (
+        ("get_started", "Get started", ":material/menu_book:"),
+        ("enroll", "Enroll", ":material/school:"),
+        ("test", "Test", ":material/graphic_eq:"),
+    )
+    row = st.container(horizontal=True)
+    with row:
+        for key, label, icon in links:
+            page = _PAGES.get(key)
+            if page is not None:
+                st.page_link(page, label=label, icon=icon)
+
+
 def render_get_started() -> None:
     """Short tutorial for a friend who is testing this profile."""
     st.title("Get started", anchor=False)
     st.write(
         "This app listens to a short recording and compares it with your own voice. "
-        "Use the pages on the left in this order."
+        "Use Get started, Enroll, and Test in this order."
     )
     st.markdown("**1. Record your baseline**")
     st.write(
@@ -1206,6 +1221,7 @@ def get_started_page() -> None:
         st.title("Wingman Voice Pilot", anchor=False)
         render_admin_view()
         return
+    render_page_nav()
     render_get_started()
     render_feedback_prompt()
 
@@ -1217,6 +1233,7 @@ def enroll_page() -> None:
         st.title("Wingman Voice Pilot", anchor=False)
         render_admin_view()
         return
+    render_page_nav()
     st.title("Enroll", anchor=False)
     if _baseline_gate("enroll a state"):
         return
@@ -1231,6 +1248,7 @@ def test_page() -> None:
         st.title("Wingman Voice Pilot", anchor=False)
         render_admin_view()
         return
+    render_page_nav()
     st.title("Test", anchor=False)
     if _baseline_gate("test a sentence"):
         return
@@ -1276,8 +1294,7 @@ def run_tester_navigation() -> None:
     _PAGES["test"] = test
     page = st.navigation(
         [get_started, enroll, test],
-        position="sidebar",
-        expanded=True,
+        position="top",
     )
     page.run()
 

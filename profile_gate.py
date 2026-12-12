@@ -84,6 +84,11 @@ def render_hosted_gate() -> None:
     """Login screen. A personal link signs the tester in as that person."""
     accept_login_link()
     st.title("Wingman Voice Pilot", anchor=False)
+    st.markdown("### Get started")
+    st.write(
+        "Create an account, or sign in, to open Get started. "
+        "That screen walks through the first baseline recording, then Enroll, then Test."
+    )
     st.markdown("### Sign in")
     st.caption("Open the personal link you were sent. It signs you in as you, and the same link opens this profile again later.")
     link_error = st.session_state.get("login_link_error")
