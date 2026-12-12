@@ -15,7 +15,15 @@ from urllib.parse import urlsplit, urlunsplit
 import pandas as pd
 import streamlit as st
 
-from accounts import create_login_link, list_accounts, list_login_links, profile_id_for_name
+from accounts import (
+    create_login_link,
+    link_created_recently,
+    list_accounts,
+    list_login_links,
+    profile_id_for_email,
+    valid_email,
+)
+from mailer import mail_configured, send_magic_link
 from profiles import create_profile, get_profile, list_profiles
 from persistence import (
     compute_admin_aggregates,
@@ -164,39 +172,69 @@ def render_admin_view() -> None:
         "Telemetry across profiles in the persistence store. "
         "Features and feedback only — no raw audio."
     )
-    st.markdown("**Personal login links**")
-    st.caption("Send this link to one friend. Opening it signs them in as that person.")
+    st.markdown("**Add a person**")
+    st.caption("Enter an email address. Wingman emails that person a sign-in link. Opening it signs them in, and the same link opens their profile again later.")
+    if mail_configured():
+        st.caption("Sign-in email is ready to send.")
+    else:
+        st.caption("Sign-in email is not configured yet. The link is shown here so it can still be copied.")
     with st.form("create_login_link"):
-        friend_name = st.text_input("Friend’s name", placeholder="e.g. Alex", max_chars=40)
+        friend_email = st.text_input("Email address", placeholder="e.g. alex@example.com", max_chars=120)
         made = st.form_submit_button(
-            "Create login link",
+            "Send magic link",
             type="primary",
-            icon=":material/link:",
+            icon=":material/mail:",
         )
     if made:
         try:
-            clean = " ".join(friend_name.split()).strip()
-            if not clean:
-                raise ValueError("A name is required for a login link.")
-            existing = profile_id_for_name(clean)
+            email = friend_email.strip().lower()
+            if not valid_email(email):
+                raise ValueError("Enter an email address.")
+            if link_created_recently(email):
+                raise ValueError("A sign-in link was just sent to that address. Wait a minute before sending another.")
+            existing = profile_id_for_email(email)
             if existing and get_profile(existing):
                 profile_id = existing
             else:
-                profile_id = str(create_profile(clean)["id"])
-            token = create_login_link(clean, profile_id)
-            st.session_state.latest_login_link = _login_link_url(token)
+                profile_id = str(create_profile(email)["id"])
+            token = create_login_link(email, profile_id, email=email)
+            link = _login_link_url(token)
+            public = os.environ.get("WINGMAN_PUBLIC_URL", "").strip().rstrip("/")
+            domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+            if public:
+                link = f"{public}/?login={token}"
+            elif domain:
+                link = f"https://{domain}/?login={token}"
+            st.session_state.latest_login_link = link
+            st.session_state.latest_login_email = email
+            if mail_configured():
+                try:
+                    send_magic_link(email, link)
+                    st.session_state.latest_login_sent = True
+                    st.session_state.latest_login_error = ""
+                except RuntimeError as exc:
+                    st.session_state.latest_login_sent = False
+                    st.session_state.latest_login_error = str(exc)
+            else:
+                st.session_state.latest_login_sent = False
+                st.session_state.latest_login_error = "Email sending is not configured."
         except ValueError as exc:
             st.error(str(exc), icon=":material/error:")
     latest_link = st.session_state.get("latest_login_link")
     if latest_link:
+        sent_to = st.session_state.get("latest_login_email") or "that address"
+        if st.session_state.get("latest_login_sent"):
+            st.success(f"Sent a sign-in link to {sent_to}.", icon=":material/mark_email_read:")
+        elif st.session_state.get("latest_login_error"):
+            st.warning(str(st.session_state.latest_login_error), icon=":material/warning:")
         st.code(str(latest_link))
-        st.caption("Copy this link and send it to that friend. It is shown once.")
+        st.caption("This link is shown once. Opening it signs that person in.")
     links = list_login_links()
     if links:
         st.dataframe(
             links,
             hide_index=True,
-            alt="Personal login links by friend, without the link tokens",
+            alt="People invited by email, and whether each sign-in link has been opened",
         )
 
     st.markdown("**Tester accounts**")
@@ -206,7 +244,7 @@ def render_admin_view() -> None:
         st.dataframe(
             accounts,
             hide_index=True,
-            alt="Tester account names and when each account was created",
+            alt="Tester account names, email addresses, and when each account was created",
         )
     else:
         st.caption("No tester accounts yet. Friends create one on the login screen.")

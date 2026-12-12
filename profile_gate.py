@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+import os
+from urllib.parse import urlsplit, urlunsplit
+
 import streamlit as st
 
-from accounts import authenticate, create_account, redeem_login_link, validate_new_account
+from accounts import (
+    authenticate,
+    create_account,
+    create_login_link,
+    display_name,
+    link_created_recently,
+    profile_id_for_email,
+    redeem_login_link,
+    validate_new_account,
+    valid_email,
+)
+from mailer import mail_configured, send_magic_link
 from profiles import create_profile, get_profile, list_profiles, profile_has_baseline
 from store import hosted_mode
 
@@ -14,6 +28,23 @@ def _enter_profile(profile_id: str, name: str) -> None:
     st.session_state.profile_name = name
     st.session_state.hydrated = False
     st.rerun()
+
+
+def _public_login_url(token: str) -> str:
+    explicit = os.environ.get("WINGMAN_PUBLIC_URL", "").strip().rstrip("/")
+    if explicit:
+        return f"{explicit}/?login={token}"
+    domain = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+    if domain:
+        return f"https://{domain}/?login={token}"
+    try:
+        base = str(st.context.url or "")
+    except Exception:
+        base = ""
+    if base:
+        parts = urlsplit(base)
+        return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", f"login={token}", ""))
+    return f"?login={token}"
 
 
 def _query_login_token() -> str:
@@ -60,10 +91,53 @@ def render_hosted_gate() -> None:
         st.error(str(link_error), icon=":material/error:")
         st.session_state.login_link_error = None
 
-    st.markdown("**Or sign in with your name and password**")
+    st.markdown("**Or email yourself a sign-in link**")
+    st.caption("Use the email address that was added for you. The link signs you in without a password.")
+    with st.form("request_login_link"):
+        request_email = st.text_input(
+            "Email address",
+            placeholder="e.g. alex@example.com",
+            max_chars=120,
+            key="request_login_email",
+        )
+        requested = st.form_submit_button(
+            "Email me a sign-in link",
+            width="stretch",
+            icon=":material/mail:",
+        )
+    if requested:
+        email = request_email.strip().lower()
+        if not valid_email(email):
+            st.error("Enter an email address.", icon=":material/error:")
+        elif profile_id_for_email(email) is None:
+            st.error("That email has not been added yet.", icon=":material/error:")
+        elif link_created_recently(email):
+            st.info("A sign-in link was just sent. Check your email, or wait a minute to send another.", icon=":material/mail:")
+        elif not mail_configured():
+            st.error("Sign-in email is not available right now. Ask for a personal link.", icon=":material/error:")
+        else:
+            profile_id = profile_id_for_email(email)
+            profile = get_profile(str(profile_id)) if profile_id else None
+            if profile is None:
+                st.error("That email’s profile is missing. Ask to be added again.", icon=":material/error:")
+            else:
+                token = create_login_link(str(profile.get("name") or email), str(profile_id), email=email)
+                link = _public_login_url(token)
+                try:
+                    send_magic_link(email, link)
+                    st.success("Check your email for the sign-in link.", icon=":material/mark_email_read:")
+                except RuntimeError as exc:
+                    st.error(str(exc), icon=":material/error:")
+
+    st.markdown("**Or sign in with your email address and password**")
 
     with st.form("login_form"):
-        name = st.text_input("Your name", placeholder="e.g. Alex", max_chars=40, key="login_name")
+        email = st.text_input(
+            "Email address",
+            placeholder="e.g. alex@example.com",
+            max_chars=120,
+            key="login_email",
+        )
         password = st.text_input("Password", type="password", max_chars=80, key="login_password")
         signed_in = st.form_submit_button(
             "Sign in",
@@ -72,9 +146,9 @@ def render_hosted_gate() -> None:
             icon=":material/login:",
         )
     if signed_in:
-        account = authenticate(name, password)
+        account = authenticate(email, password)
         if account is None or not account.get("profile_id"):
-            st.error("That name or password did not match.", icon=":material/error:")
+            st.error("That email or password did not match.", icon=":material/error:")
         else:
             profile = get_profile(str(account["profile_id"]))
             if profile is None:
@@ -84,9 +158,16 @@ def render_hosted_gate() -> None:
 
     st.divider()
     st.markdown("### Create an account")
-    st.caption("Use this the first time. Your name and password open this profile later.")
+    st.caption("Use this the first time. Your email address and password open this profile later.")
     with st.form("create_account_form"):
-        new_name = st.text_input("Your name", placeholder="e.g. Alex", max_chars=40, key="new_account_name")
+        first_name = st.text_input("First name", placeholder="e.g. Alex", max_chars=40, key="new_account_first")
+        last_name = st.text_input("Last name", placeholder="e.g. Rivera", max_chars=40, key="new_account_last")
+        new_email = st.text_input(
+            "Email address",
+            placeholder="e.g. alex@example.com",
+            max_chars=120,
+            key="new_account_email",
+        )
         new_password = st.text_input(
             "Password",
             type="password",
@@ -101,13 +182,20 @@ def render_hosted_gate() -> None:
         )
     if created_submit:
         try:
-            validate_new_account(new_name, new_password)
-            created = create_profile(new_name)
-            create_account(new_name, new_password, str(created["id"]))
+            validate_new_account(first_name, last_name, new_email, new_password)
+            existing = profile_id_for_email(new_email)
+            if existing and get_profile(existing):
+                profile_id = existing
+                shown = str(get_profile(existing).get("name") or display_name(first_name, last_name))
+            else:
+                created = create_profile(display_name(first_name, last_name))
+                profile_id = str(created["id"])
+                shown = str(created["name"])
+            create_account(first_name, last_name, new_email, new_password, profile_id)
         except ValueError as exc:
             st.error(str(exc), icon=":material/error:")
             return
-        _enter_profile(str(created["id"]), str(created["name"]))
+        _enter_profile(profile_id, shown)
 
 
 def render_profile_gate() -> None:
@@ -146,11 +234,8 @@ def render_profile_gate() -> None:
     st.divider()
     st.markdown("**Create a profile**")
     with st.form("create_profile"):
-        name = st.text_input(
-            "Your name",
-            placeholder="e.g. Scott",
-            max_chars=40,
-        )
+        first_name = st.text_input("First name", placeholder="e.g. Scott", max_chars=40)
+        last_name = st.text_input("Last name", placeholder="e.g. Stanley", max_chars=40)
         submitted = st.form_submit_button(
             "Create and continue",
             type="primary",
@@ -159,7 +244,11 @@ def render_profile_gate() -> None:
         )
     if submitted:
         try:
-            created = create_profile(name)
+            if not " ".join(first_name.split()).strip():
+                raise ValueError("First name is required.")
+            if not " ".join(last_name.split()).strip():
+                raise ValueError("Last name is required.")
+            created = create_profile(f"{first_name} {last_name}")
         except ValueError as exc:
             st.error(str(exc), icon=":material/error:")
             return
@@ -170,7 +259,7 @@ def render_profile_gate() -> None:
 
     if not profiles:
         st.info(
-            "No profiles yet. Enter a name above to start — we’ll walk you through "
+            "No profiles yet. Enter a first and last name above to start — we’ll walk you through "
             "baseline enrollment next.",
             icon=":material/waving_hand:",
         )

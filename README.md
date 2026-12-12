@@ -12,12 +12,14 @@ uv pip install --python .venv/bin/python -r requirements.txt
 
 ## Tester flow (profile-first)
 
-1. **Who’s testing?** — Pick an existing profile or create one by name.  
+After sign-in, the left sidebar has **Get started**, **Enroll**, and **Test**. Get started explains the steps and holds the first baseline recording.
+
+1. **Who’s testing?** — Pick an existing profile or create one with a first and last name.  
 2. **No baseline?** — Straight into enrollment. Each phrase shows **Speak: …** in large type (Neutral / Frustrated / Rushed) *before* you record.  
 3. **Baseline exists?** — Live monitor for that profile.  
 4. **Record** — Big labeled **Start recording** → speak → big labeled **Stop recording** (or **Cancel**). No tiny mic/delete icons.  
 5. After **frustrated** or **rushed** takes only: **Did we hear that right?** (Yes / No / Skip). Neutral baseline lines never ask that.  
-6. After baseline: primary **Enroll | Test** control (not sidebar).  
+6. After baseline: open **Enroll** or **Test** from the left sidebar.  
 7. **Enroll** — tap one of the family pills (normal, happy, rushed, frustrated, nervous, open-ended, sad) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary).  
 8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. **Correct this take** lives here and offers the same families.  
 9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz). Mean volume is judged against the current microphone’s baseline. A new mic asks for a normal take before volume counts fully.  
@@ -44,7 +46,7 @@ export WINGMAN_DATA_DIR="$PWD/logs"
 .venv/bin/streamlit run app.py --server.address=0.0.0.0
 ```
 
-`WINGMAN_DATA_DIR` should point at a disk that survives restarts. From Admin, create a personal login link for each friend and send it to them. Opening that link signs them in as that person, and the same link opens their profile again later. A friend can also create an account with a name and password on the login screen. The hosted page needs HTTPS before friends use the microphone.
+`WINGMAN_DATA_DIR` should point at a disk that survives restarts. From Admin, add a person by email address. Wingman emails that person a sign-in link when `RESEND_API_KEY` is set. Opening the link signs them in, and the same link opens their profile again later. A person who was already added can also ask the login screen to email a fresh link. A friend can also create an account with a first name, last name, email address, and password. They sign in later with that email address and password. The hosted page needs HTTPS before friends use the microphone. `WINGMAN_MAIL_FROM` sets the sender and defaults to `Wingman <hello@bigboy.build>`. `WINGMAN_PUBLIC_URL` or `RAILWAY_PUBLIC_DOMAIN` supplies the address used in emailed links.
 
 The included `Dockerfile` runs the hosted app. Set `WINGMAN_HOSTED=1` and point `WINGMAN_DATA_DIR` at a persistent disk mounted at `/data`. The process listens on `$PORT`. Railway health checks can use `/_stcore/health`.
 
@@ -63,7 +65,7 @@ logs/profiles/
     thresholds.json
     intensity.json
     recent_feedback.json
-  ../access/accounts.json    # login names and password hashes
+  ../access/accounts.json    # first name, last name, email, and password hashes
   ../access/login_links.json # personal login-link hashes, not the tokens
   ../access/invites.json     # invite hashes, not the codes
 ```
