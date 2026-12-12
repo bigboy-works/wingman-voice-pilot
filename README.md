@@ -44,7 +44,9 @@ export WINGMAN_DATA_DIR="$PWD/logs"
 .venv/bin/streamlit run app.py --server.address=0.0.0.0
 ```
 
-`WINGMAN_DATA_DIR` should point at a disk that survives restarts. From Admin, create a personal login link for each friend and send it to them. Opening that link signs them in as that person, and the same link opens their profile again later. A friend can also create an account with a name and password on the login screen. Put the app behind HTTPS before friends open it, because the browser microphone needs a secure page.
+`WINGMAN_DATA_DIR` should point at a disk that survives restarts. From Admin, create a personal login link for each friend and send it to them. Opening that link signs them in as that person, and the same link opens their profile again later. A friend can also create an account with a name and password on the login screen. The hosted page needs HTTPS before friends use the microphone.
+
+The included `Dockerfile` runs the hosted app. Set `WINGMAN_HOSTED=1` and point `WINGMAN_DATA_DIR` at a persistent disk mounted at `/data`. The process listens on `$PORT`. Railway health checks can use `/_stcore/health`.
 
 Local runs without `WINGMAN_HOSTED` still show the profile picker on this computer.
 
