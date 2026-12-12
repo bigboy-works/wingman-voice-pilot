@@ -157,6 +157,48 @@ def test_irritated_keyword_emits_frustrated() -> None:
     assert state != "irritated"
 
 
+def test_complaint_wording_is_not_sad_when_delivery_is_low() -> None:
+    """Complaint phrases stay frustrated even when pitch, volume, and rate are down."""
+    feats = {
+        "rate": 180.66,
+        "pitch": 76.88,
+        "volume": 0.0174,
+        "pitch_stability": 0.1345,
+        "volume_spike": 5.284,
+        "volume_fluctuation": 1.3367,
+    }
+    baseline = {
+        "rate": 243.82,
+        "pitch": 157.7,
+        "volume": 0.03158,
+        "pitch_stability": 0.6677,
+        "volume_spike": 11.4,
+        "volume_fluctuation": 1.674,
+        "sample_count": 3.0,
+    }
+    for text in (
+        "I'm sick of you getting this wrong",
+        "I'm stuck",
+        "have you gotten this wrong",
+    ):
+        result = classify_state(feats, baseline, TH, transcript=text, scenario="test")
+        assert result["state"] == "frustrated", f"{text!r} -> {result['state']} {result['scores']}"
+        assert result["state"] != "sad"
+
+
+def test_low_mood_without_complaint_stays_sad() -> None:
+    feats = {
+        "rate": 100.0,
+        "pitch": 130.0,
+        "volume": 0.05,
+        "pitch_stability": 0.06,
+        "volume_spike": 1.05,
+        "volume_fluctuation": 0.15,
+    }
+    state = _run(feats, "I feel so sad and empty")
+    assert state == "sad", f"expected sad, got {state}"
+
+
 def test_classifier_never_emits_folded_labels() -> None:
     from state_classifier import STATES
 
@@ -365,6 +407,8 @@ def main() -> None:
         test_young_baseline_is_warmer_than_refined,
         test_live_scenario_is_warmer_than_test,
         test_irritated_keyword_emits_frustrated,
+        test_complaint_wording_is_not_sad_when_delivery_is_low,
+        test_low_mood_without_complaint_stays_sad,
         test_classifier_never_emits_folded_labels,
     ]
     failed = 0

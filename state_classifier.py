@@ -261,6 +261,29 @@ LEXICAL_CATEGORIES: dict[str, dict[str, Any]] = {
             "waste of",
             "sick of",
             "fed up",
+            "i'm stuck",
+            "i am stuck",
+            "we're stuck",
+            "we are stuck",
+            "stuck on",
+            "getting this wrong",
+            "getting it wrong",
+            "getting that wrong",
+            "got this wrong",
+            "got it wrong",
+            "got that wrong",
+            "gotten this wrong",
+            "gotten it wrong",
+            "gotten that wrong",
+            "you got this wrong",
+            "you got that wrong",
+            "still wrong",
+            "keep getting this wrong",
+            "not what i asked",
+            "not what i meant",
+            "doing it wrong",
+            "that's wrong",
+            "that is wrong",
         ),
         "tokens": (
             "damn",
@@ -627,6 +650,20 @@ def apply_lexical_cues(
             if opp in scores and scores[opp] > 0:
                 penalty = LEXICAL_PENALTY * (1.5 if strong else 1.0)
                 scores[opp] = max(0.0, float(scores[opp]) - penalty)
+
+    # Complaint phrases name friction even when the voice is quiet or low.
+    # That wording is a different thing from hurt or low mood.
+    friction_hits = matches.get("friction_complaint") or []
+    friction_phrases = set(LEXICAL_CATEGORIES["friction_complaint"]["phrases"])
+    hurt_hits = matches.get("hurt_low") or []
+    if any(hit in friction_phrases for hit in friction_hits) and not hurt_hits:
+        scores["frustrated"] = float(scores.get("frustrated") or 0.0) + 1.35
+        scores["sad"] = float(scores.get("sad") or 0.0) * 0.22
+        scores["fatigued"] = float(scores.get("fatigued") or 0.0) * 0.40
+        cues.setdefault("frustrated", []).append(
+            "important complaint wording"
+        )
+        matched_notes.append("important complaint wording")
     return matched_notes
 
 

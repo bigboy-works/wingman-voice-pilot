@@ -13,6 +13,7 @@
 - Folds: calm/focused/confident → normal; excited/playful → happy; hurried/impatient → rushed; irritated → frustrated; stressed/anxious → nervous; uncertain/hedging → open_ended; resigned/flat → fatigued; depressed → sad
 - Lexical categories (not per-state word lists): positive reinforcing and upbeat → happy; friction or complaint → frustrated; urgency or time pressure → rushed; open-ended exploration → open_ended; uneasy hedge → nervous when delivery is uneasy, otherwise open_ended; low energy or withdrawal → fatigued; hurt or low mood → sad
 - Category scores combine with relative distance from the personal baseline. Agreement with that movement weighs more than the words alone.
+- Important complaint phrases, such as "sick of", "I'm stuck", and "getting this wrong", stay friction. A quiet or low delivery does not turn that wording into sad or fatigued. Hurt or low-mood wording still keeps a low take on sad.
 - Legacy labels canonicalize via `LEGACY_STATE_ALIASES` / `canonicalize_state` in `state_classifier.py`
 - Detection parameters: `DEFAULT_THRESHOLDS`, `FAMILY_RULES`, `LEXICAL_CATEGORIES`, `LEXICAL_BOOST_PER_HIT`, `LEXICAL_CAP`, `LEXICAL_STRONG_BOOST`, `LEXICAL_PENALTY` in `state_classifier.py`. Admin view shows the current values under **Detection parameters**.
 - Happy vs sad polarity: bright pitch/volume/rate → happy; low pitch + soft + slow (+ flat/withdrawn) → sad (failed F0 ≠ sad)
