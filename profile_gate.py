@@ -106,7 +106,7 @@ def render_hosted_gate() -> None:
     """Login screen. A personal link signs the tester in as that person."""
     accept_login_link()
     render_gate_nav()
-    st.title("Wingman Voice Pilot", anchor=False)
+    st.title("Wingman Voice Lab", anchor=False)
     st.markdown("### Get started")
     st.write(
         "Create an account, or sign in, to open Get started. "
@@ -231,7 +231,7 @@ def render_profile_gate() -> None:
     if hosted_mode():
         render_hosted_gate()
         return
-    st.title("Wingman Voice Pilot", anchor=False)
+    st.title("Wingman Voice Lab", anchor=False)
     st.markdown("### Who’s testing?")
     st.caption(
         "Pick your profile on this computer. Each person gets their own baseline "

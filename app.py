@@ -1,4 +1,4 @@
-"""Wingman Voice Pilot — profile → enrollment or live monitor."""
+"""Wingman Voice Lab — profile → enrollment or live monitor."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ from whisper_transcribe import (
 )
 
 st.set_page_config(
-    page_title="Wingman Voice Pilot",
+    page_title="Wingman Voice Lab",
     page_icon=":material/monitor_heart:",
     layout="wide",
 )
@@ -1223,7 +1223,7 @@ def get_started_page() -> None:
         st.switch_page(_PAGES["test"])
     render_sidebar()
     if _show_admin():
-        st.title("Wingman Voice Pilot", anchor=False)
+        st.title("Wingman Voice Lab", anchor=False)
         render_admin_view()
         return
     render_page_nav()
@@ -1235,7 +1235,7 @@ def enroll_page() -> None:
     _set_work_mode("Enroll")
     render_sidebar(record="Enroll")
     if _show_admin():
-        st.title("Wingman Voice Pilot", anchor=False)
+        st.title("Wingman Voice Lab", anchor=False)
         render_admin_view()
         return
     render_page_nav()
@@ -1250,7 +1250,7 @@ def test_page() -> None:
     _set_work_mode("Test")
     render_sidebar(record="Test")
     if _show_admin():
-        st.title("Wingman Voice Pilot", anchor=False)
+        st.title("Wingman Voice Lab", anchor=False)
         render_admin_view()
         return
     render_page_nav()
