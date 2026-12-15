@@ -31,7 +31,7 @@ def send_magic_link(email: str, link: str) -> dict[str, Any]:
         "to": [email.strip()],
         "subject": "Your sign-in link for Wingman",
         "text": (
-            "Open this link to sign in to Wingman Voice Pilot.\n\n"
+            "Open this link to sign in to Wingman Voice Lab.\n\n"
             f"{link}\n\n"
             "The same link opens your profile again later. "
             "If you were not expecting this, you can ignore this email."
@@ -40,7 +40,7 @@ def send_magic_link(email: str, link: str) -> dict[str, Any]:
             "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<title>Your sign-in link for Wingman</title></head><body>"
             "<h1>Your sign-in link for Wingman</h1>"
-            "<p>Open this link to sign in to Wingman Voice Pilot. "
+            "<p>Open this link to sign in to Wingman Voice Lab. "
             "The same link opens your profile again later.</p>"
             f"<p><a href=\"{safe_link}\">Open Wingman</a></p>"
             f"<p>{safe_link}</p>"
@@ -54,7 +54,7 @@ def send_magic_link(email: str, link: str) -> dict[str, Any]:
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "wingman-voice-pilot",
+            "User-Agent": "wingman-voice-lab",
         },
         method="POST",
     )

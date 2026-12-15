@@ -1,4 +1,4 @@
-# Wingman Voice Pilot
+# Wingman Voice Lab
 
 Multi-person local Streamlit prototype: **pick a profile** → auto **enrollment** if no baseline → **ECG-style live monitor**. Shared machine, separate baselines.
 
