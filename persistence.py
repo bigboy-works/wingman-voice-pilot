@@ -223,8 +223,11 @@ def log_take(
     """Append a normalized take. Returns take_id. Never stores raw audio."""
     take_id = new_take_id()
     match: bool | None = None
-    if expected_style and predicted_state:
-        match = expected_style == predicted_state
+    predicted_states = (extra or {}).get("predicted_states")
+    if expected_style and (predicted_state or predicted_states):
+        from state_classifier import family_was_heard
+
+        match = family_was_heard(expected_style, predicted_state, predicted_states)
 
     # When Scott enrolls a labeled take, the tapped state is the take's state.
     # Keep predicted_state for mismatch / calibration telemetry.
@@ -354,16 +357,22 @@ def update_take_correction(
     take_id: str,
     *,
     corrected_state: str,
+    corrected_states: list[str] | None = None,
     notes: list[str] | None = None,
     baseline_updated: bool = False,
 ) -> bool:
     """Mark a take with the tester's corrected state for calibration."""
+    from state_classifier import family_was_heard, normalize_states
+
     history = load_history()
     found = False
+    saved_states = normalize_states(corrected_states or corrected_state)
     for row in history:
         if row.get("take_id") == take_id:
             row["corrected_state"] = corrected_state
+            row["corrected_states"] = saved_states
             row["expected_style"] = corrected_state
+            row["expected_styles"] = saved_states
             row["labeled"] = corrected_state
             row["user_feedback"] = "corrected"
             if notes:
@@ -374,8 +383,12 @@ def update_take_correction(
                     row["notes"] = [str(prior), *notes]
                 else:
                     row["notes"] = list(notes)
-            if row.get("predicted_state"):
-                row["match"] = row.get("predicted_state") == corrected_state
+            if row.get("predicted_state") or row.get("predicted_states"):
+                row["match"] = family_was_heard(
+                    saved_states,
+                    row.get("predicted_state"),
+                    row.get("predicted_states"),
+                )
             row["baseline_blended"] = bool(baseline_updated)
             found = True
             break
@@ -441,7 +454,7 @@ def load_all_profiles_history() -> list[dict[str, Any]]:
 
 def compute_admin_aggregates(history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Hit rates, state counts, and feedback tallies for the admin view."""
-    from state_classifier import canonicalize_state
+    from state_classifier import canonicalize_state, family_was_heard, normalize_states
 
     rows = history if history is not None else load_history()
     labeled = [
@@ -453,18 +466,21 @@ def compute_admin_aggregates(history: list[dict[str, Any]] | None = None) -> dic
     ]
     with_pred = []
     for r in labeled:
-        expected = r.get("expected_style") or r.get("labeled") or r.get("expected")
+        expected = r.get("expected_styles") or r.get("expected_style") or r.get("labeled") or r.get("expected")
         predicted = r.get("predicted_state") or r.get("predicted") or r.get("state")
-        if expected and predicted and r.get("status") != "skipped":
+        predicted_states = r.get("predicted_states") or r.get("states")
+        if expected and (predicted or predicted_states) and r.get("status") != "skipped":
+            heard = normalize_states(predicted_states or predicted)
             with_pred.append(
                 {
                     **r,
-                    "_e": canonicalize_state(str(expected)),
-                    "_p": canonicalize_state(str(predicted)),
+                    "_e": canonicalize_state(str(expected[0] if isinstance(expected, list) else expected)),
+                    "_p": heard[0],
+                    "_hit": family_was_heard(expected, predicted, predicted_states),
                 }
             )
 
-    hits = sum(1 for r in with_pred if r["_e"] == r["_p"])
+    hits = sum(1 for r in with_pred if r["_hit"])
     total = len(with_pred)
     by_expected = Counter(r["_e"] for r in with_pred)
     by_predicted = Counter(r["_p"] for r in with_pred)

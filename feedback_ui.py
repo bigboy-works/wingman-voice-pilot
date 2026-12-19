@@ -7,7 +7,15 @@ from typing import Any, Callable
 import streamlit as st
 
 from persistence import update_take_feedback
-from state_classifier import DESIGN_STATES, INTENSITY_LEVELS, canonicalize_state
+from state_classifier import (
+    DESIGN_STATES,
+    INTENSITY_LEVELS,
+    canonicalize_state,
+    display_state_label,
+    display_states_label,
+    normalize_states,
+    states_from_result,
+)
 
 
 def queue_feedback(item: dict[str, Any]) -> None:
@@ -204,10 +212,10 @@ def render_take_feedback_question(
         return
 
     predicted = canonicalize_state(
-        str((last.get("result") or {}).get("state") or "normal")
+        str((last.get("result") or {}).get("state") or "neutral")
     )
     take_id = str(last["take_id"])
-    heard = predicted.replace("_", " ")
+    heard = display_states_label(states_from_result(last.get("result") or {}))
     level = str((last.get("result") or {}).get("intensity_label") or "")
     heading = f"{heard} · {level}" if level else heard
     with st.container(border=True):
@@ -240,24 +248,25 @@ def render_take_feedback_question(
 
 def render_take_correction(
     *,
-    apply_correction: Callable[[str], None],
+    apply_correction: Callable[[str | list[str]], None],
     apply_intensity: Callable[..., None] | None = None,
 ) -> None:
     """
-    After a prediction: let Scott say the take was actually normal / another state.
+    After a prediction: let the person say the take was actually neutral / another state.
 
-    `apply_correction(corrected_state)` updates baseline (normal) or calibration.
+    `apply_correction(corrected_state)` updates baseline (neutral) or calibration.
     """
     last = st.session_state.get("last_result")
     if not last or not last.get("take_id"):
         return
     if last.get("correction_applied"):
-        corrected = last.get("corrected_state") or "?"
+        corrected = last.get("corrected_states") or last.get("corrected_state") or "?"
+        corrected_states = normalize_states(corrected) if corrected != "?" else []
         st.success(
-            f"Correction saved as **{corrected}**"
+            f"Correction saved as **{display_states_label(corrected) if corrected != '?' else '?'}**"
             + (
                 " — baseline blended toward this take."
-                if corrected == "normal"
+                if corrected_states == ["neutral"]
                 else " — labeled calibration updated."
             ),
             icon=":material/verified:",
@@ -267,20 +276,17 @@ def render_take_correction(
     if st.session_state.get("is_recording"):
         return
 
-    predicted = canonicalize_state(
-        str((last.get("result") or {}).get("state") or "normal")
-    )
+    heard_states = states_from_result(last.get("result") or {})
     take_id = last["take_id"]
 
     with st.container(border=True):
         st.markdown("**What was it?**")
         with st.container(horizontal=True, vertical_alignment="bottom"):
-            choice = st.selectbox(
+            choice = st.multiselect(
                 "That was actually…",
                 options=list(DESIGN_STATES),
-                index=list(DESIGN_STATES).index("normal")
-                if "normal" in DESIGN_STATES
-                else 0,
+                default=heard_states,
+                format_func=display_state_label,
                 key=f"correct_state_{take_id}",
             )
             apply = st.button(
@@ -290,14 +296,14 @@ def render_take_correction(
                 key=f"correct_apply_{take_id}",
             )
             quick_normal = st.button(
-                "That was normal",
+                "That was neutral",
                 icon=":material/check_circle:",
                 key=f"correct_normal_{take_id}",
             )
 
     if quick_normal:
-        apply_correction("normal")
+        apply_correction("neutral")
         st.rerun()
     elif apply and choice:
-        apply_correction(str(choice))
+        apply_correction(choice)
         st.rerun()

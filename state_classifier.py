@@ -8,13 +8,16 @@ from copy import deepcopy
 from typing import Any
 
 # Router families — the only labels the classifier emits and Enroll shows.
+# Baseline enrollment samples still use the style key "normal". That style is
+# not a family: ordinary speech is the Neutral family.
 STATES = (
-    "normal",
+    "neutral",
     "happy",
     "rushed",
     "frustrated",
     "nervous",
-    "open_ended",
+    "thinking",
+    "suppressed",
     "sad",
 )
 
@@ -23,9 +26,10 @@ DESIGN_STATES: tuple[str, ...] = STATES
 
 # Folded labels (and legacy names) → family. Old logs still display/aggregate.
 LEGACY_STATE_ALIASES: dict[str, str] = {
-    "calm": "normal",
-    "focused": "normal",
-    "confident": "normal",
+    "normal": "neutral",
+    "calm": "neutral",
+    "focused": "neutral",
+    "confident": "neutral",
     "excited": "happy",
     "playful": "happy",
     "hurried": "rushed",
@@ -33,35 +37,131 @@ LEGACY_STATE_ALIASES: dict[str, str] = {
     "irritated": "frustrated",
     "stressed": "nervous",
     "anxious": "nervous",
-    "uncertain": "open_ended",
-    "hedging": "open_ended",
-    "unsure": "open_ended",
-    "resigned": "normal",
-    "flat": "normal",
-    "fatigued": "normal",
+    "uncertain": "thinking",
+    "hedging": "thinking",
+    "unsure": "thinking",
+    "open_ended": "neutral",
+    "resigned": "neutral",
+    "flat": "neutral",
+    "fatigued": "neutral",
+    "withdrawn": "sad",
     "depressed": "sad",
 }
 
 FAMILY_FOLDS: dict[str, tuple[str, ...]] = {
-    "normal": ("calm", "focused", "confident", "resigned", "flat"),
+    "neutral": ("calm", "focused", "confident", "resigned", "flat"),
     "happy": ("excited", "playful"),
     "rushed": ("hurried", "impatient"),
     "frustrated": ("irritated",),
     "nervous": ("stressed", "anxious"),
-    "open_ended": ("uncertain", "hedging", "unsure"),
-    "sad": ("depressed",),
+    "thinking": ("uncertain", "hedging", "unsure"),
+    "suppressed": ("held", "guarded"),
+    "sad": ("depressed", "withdrawn"),
+}
+
+STATE_LABELS: dict[str, str] = {
+    "neutral": "Neutral",
+    "happy": "Happy",
+    "rushed": "Rushed",
+    "frustrated": "Frustrated",
+    "nervous": "Nervous",
+    "thinking": "Thinking",
+    "suppressed": "Suppressed",
+    "sad": "Sad or withdrawn",
+    "warming_up": "Warming up",
 }
 
 
 def canonicalize_state(state: str | None) -> str:
     """Map folded / legacy labels onto the router families."""
     if not state:
-        return "normal"
-    key = str(state).strip().lower().replace(" ", "_")
+        return "neutral"
+    key = str(state).strip().lower().replace(" ", "_").replace("-", "_")
+    if key in {"sad_or_withdrawn", "sad_or_withdawn"}:
+        return "sad"
     mapped = LEGACY_STATE_ALIASES.get(key, key)
     if mapped in STATES or mapped == "warming_up":
         return mapped
     return mapped
+
+
+def display_state_label(state: str | None) -> str:
+    """User-facing family name. Sad is shown as Sad or withdrawn."""
+    key = canonicalize_state(state) if state else "neutral"
+    if key == "warming_up":
+        return STATE_LABELS["warming_up"]
+    return STATE_LABELS.get(key, str(state or "neutral").replace("_", " "))
+
+
+def normalize_states(value: Any) -> list[str]:
+    """Canonical family list. Neutral stands alone when nothing else is present."""
+    raw: list[Any]
+    if isinstance(value, (list, tuple)):
+        raw = list(value)
+    elif value:
+        raw = [value]
+    else:
+        raw = []
+    out: list[str] = []
+    for item in raw:
+        name = canonicalize_state(str(item))
+        if name in STATES and name not in out:
+            out.append(name)
+    if "neutral" in out and len(out) > 1:
+        out = [name for name in out if name != "neutral"]
+    kept: list[str] = []
+    for name in out:
+        if any(states_conflict(name, other) for other in kept):
+            continue
+        kept.append(name)
+    return kept or ["neutral"]
+
+
+def display_states_label(value: Any) -> str:
+    """Join every present family for the monitor, history, and feedback."""
+    labels = [display_state_label(name) for name in normalize_states(value)]
+    if len(labels) == 1:
+        return labels[0]
+    if len(labels) == 2:
+        return f"{labels[0]} and {labels[1]}"
+    return f"{', '.join(labels[:-1])}, and {labels[-1]}"
+
+
+def states_from_result(result: dict[str, Any] | None) -> list[str]:
+    """Present families on a result, falling back to the lead state."""
+    if not isinstance(result, dict):
+        return ["neutral"]
+    if result.get("states"):
+        return normalize_states(result.get("states"))
+    return normalize_states(result.get("state"))
+
+
+# No pair among these families is documented as unable to co-occur.
+# Russell (1980): happy is near 7.8° and frustrated near 155°, not ~180° apart.
+# His bipolar pair is happy–sad. Frustrated loads with tense, opposite relaxed.
+# Plutchik's opposites are joy–sadness and anger–fear, not joy–anger.
+# Larsen, McGraw, and Cacioppo (2001) found happy and sad can be felt together,
+# so even that polar pair is not an absolute ban. Neutral stands alone because
+# it means no other family is present. Mixes keep the family names. There is
+# no standard affect name for a mix such as happy and rushed.
+INCOMPATIBLE_PAIRS: tuple[tuple[str, str], ...] = ()
+
+
+def states_conflict(left: str, right: str) -> bool:
+    """True only for a documented pair that cannot be shown together."""
+    pair = tuple(sorted((canonicalize_state(left), canonicalize_state(right))))
+    return pair in {tuple(sorted(item)) for item in INCOMPATIBLE_PAIRS}
+
+
+def family_was_heard(
+    expected: Any,
+    predicted_state: str | None = None,
+    predicted_states: Any = None,
+) -> bool:
+    """True when every expected family is among the families the take showed."""
+    heard = normalize_states(predicted_states if predicted_states else predicted_state)
+    wanted = normalize_states(expected)
+    return all(name in heard for name in wanted)
 
 
 # Relative thresholds (fractional deviation vs personal baseline).
@@ -83,15 +183,15 @@ DEFAULT_THRESHOLDS: dict[str, float] = {
 
 # Per-family detection rules (what each family keys off). Shown in Admin.
 FAMILY_RULES: dict[str, dict[str, Any]] = {
-    "normal": {
+    "neutral": {
         "keys_off": "Near personal baseline on rate, pitch, and volume.",
         "gates": (
-            "Stay normal when |rate|, |pitch|, |volume| < 8% and stability / "
+            "Stay neutral when |rate|, |pitch|, |volume| < 8% and stability / "
             "spike / fluctuation stay inside the quiet band. Also the fallback "
             "when no family score reaches strong_score."
         ),
         "thresholds": ("strong_score",),
-        "folds": FAMILY_FOLDS["normal"],
+        "folds": FAMILY_FOLDS["neutral"],
     },
     "happy": {
         "keys_off": "Brighter / higher pitch, more volume, livelier rate. Not when delivery is agitated.",
@@ -140,29 +240,40 @@ FAMILY_RULES: dict[str, dict[str, Any]] = {
         "thresholds": ("pitch_high", "pitch_unstable", "rate_high", "vol_fluctuate"),
         "folds": FAMILY_FOLDS["nervous"],
     },
-    "open_ended": {
+    "thinking": {
         "keys_off": (
-            "Exploratory or unfinished speech: questions, invitations, and "
-            "leaving the next step open. Scored by relative distance from this "
-            "person's baseline, and kept apart from uneasy hedging."
+            "Slower, steadier delivery than this person's baseline, as if "
+            "working something out. A question alone is not thinking."
         ),
         "gates": (
-            "Open-ended language raises this family when rate, pitch, and volume "
-            "stay within a moderate relative distance of baseline and the take "
-            "is not agitated. Uneasy delivery (unstable pitch, fluctuating volume) "
-            "sends hedges toward nervous. A clear happy, frustrated, sad, or "
-            "rushed acoustic pattern outranks an open question."
+            "Needs a cluster: slower rate, flatter or steadier pitch, and "
+            "volume that stays near baseline without spikes. One slow cue stays "
+            "light. Uneasy wobble goes to nervous. A clear sad drop outranks thinking."
         ),
-        "thresholds": ("strong_score", "pitch_unstable", "vol_fluctuate"),
-        "folds": FAMILY_FOLDS["open_ended"],
+        "thresholds": ("rate_low", "pitch_flat_max", "vol_fluctuate"),
+        "folds": FAMILY_FOLDS["thinking"],
+    },
+    "suppressed": {
+        "keys_off": (
+            "Held-back delivery: less pitch and volume movement than this "
+            "person's baseline, while loudness stays near that baseline."
+        ),
+        "gates": (
+            "Needs a cluster: tighter pitch, lower volume fluctuation, and "
+            "volume close to baseline rather than collapsed. One held cue stays "
+            "light. A clear low-arousal drop is sad or withdrawn, not suppressed."
+        ),
+        "thresholds": ("pitch_flat_max", "vol_fluctuate", "vol_low"),
+        "folds": FAMILY_FOLDS["suppressed"],
     },
     "sad": {
-        "keys_off": "Clear low-arousal pattern: lower pitch plus softer and/or slower. Not a catch-all.",
+        "keys_off": "Clear low-arousal or withdrawn pattern: lower pitch plus softer and/or slower. Not a catch-all.",
         "gates": (
             "Need at least two of: pitch < pitch_low, volume < vol_low, rate < rate_low. "
             "Require reliable pitch (F0 > 60 Hz). Blocked when energy is bright or agitated. "
-            "Flat/withdrawn delivery with that pattern still scores sad (former depressed). "
-            "Mild dips below a high baseline are not sad."
+            "Flat or withdrawn delivery with that pattern still scores sad. "
+            "Mild dips below a high baseline are not sad. Ordinary wording does not "
+            "become sad from delivery alone."
         ),
         "thresholds": ("pitch_low", "vol_low", "rate_low", "pitch_flat_max"),
         "folds": FAMILY_FOLDS["sad"],
@@ -170,22 +281,24 @@ FAMILY_RULES: dict[str, dict[str, Any]] = {
 }
 
 STATE_COLORS = {
-    "normal": "green",
+    "neutral": "green",
     "happy": "orange",
     "rushed": "orange",
     "frustrated": "red",
     "nervous": "yellow",
-    "open_ended": "green",
+    "thinking": "blue",
+    "suppressed": "gray",
     "sad": "violet",
 }
 
 STATE_ICONS = {
-    "normal": ":material/check_circle:",
+    "neutral": ":material/check_circle:",
     "happy": ":material/sentiment_very_satisfied:",
     "rushed": ":material/speed:",
     "frustrated": ":material/priority_high:",
     "nervous": ":material/vibration:",
-    "open_ended": ":material/help:",
+    "thinking": ":material/psychology:",
+    "suppressed": ":material/voice_over_off:",
     "sad": ":material/sentiment_sad:",
 }
 
@@ -320,40 +433,37 @@ LEXICAL_CATEGORIES: dict[str, dict[str, Any]] = {
         ),
         "strong": ("hurry", "urgent", "asap", "rushing"),
     },
-    "open_exploration": {
-        "label": "open-ended exploration",
-        "family": "open_ended",
+    "thinking_pause": {
+        "label": "thinking it through",
+        "family": "thinking",
         "phrases": (
-            "what do you think",
-            "what if",
-            "how about",
-            "could we",
-            "should we",
-            "any thoughts",
-            "i'm wondering",
-            "i am wondering",
-            "i wonder",
-            "help me think",
-            "what else",
-            "tell me more",
-            "maybe we",
-            "your call",
-            "what would",
-            "how would",
-            "where should",
-            "which way",
-            "open to",
-            "or something",
-            "not sure which",
-            "what do you",
+            "let me think",
+            "i'm thinking",
+            "i am thinking",
+            "give me a second",
+            "give me a moment",
+            "hold on",
+            "working it out",
+            "trying to think",
         ),
         "tokens": (
-            "wondering",
-            "perhaps",
-            "maybe",
-            "possibly",
+            "hmm",
+            "thinking",
         ),
-        "strong": (),
+        "strong": ("thinking",),
+    },
+    "held_back": {
+        "label": "holding back",
+        "family": "suppressed",
+        "phrases": (
+            "holding back",
+            "keeping it in",
+            "biting my tongue",
+            "don't want to say",
+            "do not want to say",
+        ),
+        "tokens": (),
+        "strong": ("holding back", "keeping it in"),
     },
     "uneasy_hedge": {
         "label": "uneasy hedge",
@@ -383,7 +493,7 @@ LEXICAL_CATEGORIES: dict[str, dict[str, Any]] = {
     },
     "low_energy_withdrawal": {
         "label": "low energy or withdrawal",
-        "family": "normal",
+        "family": "neutral",
         "phrases": (
             "so tired",
             "worn out",
@@ -439,10 +549,11 @@ LEXICAL_CUES: dict[str, tuple[str, ...]] = {
 }
 
 LEXICAL_OPPOSITES: dict[str, tuple[str, ...]] = {
-    "happy": ("sad", "open_ended"),
+    "happy": ("sad", "suppressed"),
     "sad": ("happy",),
-    "frustrated": ("sad", "happy", "open_ended"),
-    "open_ended": ("frustrated", "rushed"),
+    "frustrated": ("sad", "happy", "thinking"),
+    "thinking": ("rushed", "frustrated"),
+    "suppressed": ("happy", "frustrated", "rushed"),
 }
 
 LEXICAL_STRONG_TOKENS: dict[str, frozenset[str]] = {
@@ -621,10 +732,6 @@ def classify_transcript_categories(transcript: str | None) -> dict[str, Any]:
             if set(hits) & set(spec["strong"]):
                 strong_families.add(family)
     question = "?" in str(transcript or "")
-    if question:
-        matches.setdefault("open_exploration", [])
-        if "question" not in matches["open_exploration"]:
-            matches["open_exploration"].append("question")
     return {
         "matches": matches,
         "strong_families": strong_families,
@@ -775,9 +882,15 @@ def indicated_word_family(transcript: str | None) -> str | None:
         strong = set(LEXICAL_CATEGORIES["uneasy_hedge"]["strong"])
         if set(nervous_hits) & strong:
             return "nervous"
-    open_hits = matches.get("open_exploration") or []
-    if open_hits:
-        return "open_ended"
+    thinking_hits = matches.get("thinking_pause") or []
+    if thinking_hits:
+        phrases = set(LEXICAL_CATEGORIES["thinking_pause"]["phrases"])
+        strong = set(LEXICAL_CATEGORIES["thinking_pause"]["strong"])
+        if any(hit in phrases or hit in strong for hit in thinking_hits):
+            return "thinking"
+    held_hits = matches.get("held_back") or []
+    if held_hits:
+        return "suppressed"
     if _has_phrase_or_strong("friction_complaint"):
         return "frustrated"
     return None
@@ -807,10 +920,20 @@ def _category_agrees(family: str, acoustic: dict[str, Any]) -> bool:
         )
     if family == "sad":
         return p < -0.04 or v < -0.04 or r < -0.04
-    if family == "open_ended":
-        distance = float(acoustic["distance"])
-        uneasy = bool(acoustic["uneasy"])
-        return distance < 0.18 and not uneasy and not acoustic["high_arousal"]
+    if family == "thinking":
+        return (
+            r < -0.04
+            and not acoustic["uneasy"]
+            and not acoustic["high_arousal"]
+            and float(acoustic["stab_delta"]) <= 0.02
+        )
+    if family == "suppressed":
+        return (
+            float(acoustic["fluc_delta"]) < -0.03
+            and float(acoustic["stab_delta"]) <= 0.0
+            and abs(v) < 0.12
+            and not acoustic["high_arousal"]
+        )
     return False
 
 
@@ -828,13 +951,7 @@ def collect_word_indicators(
             continue
         family = str(spec["family"])
         if name == "uneasy_hedge" and not acoustic.get("uneasy"):
-            family = "open_ended"
-        if (
-            name == "open_exploration"
-            and acoustic.get("uneasy")
-            and not classified.get("question")
-        ):
-            family = "nervous"
+            family = "thinking"
         agrees = False
         if acoustic:
             try:
@@ -910,11 +1027,9 @@ def apply_lexical_cues(
         if not spec:
             continue
         family = str(spec["family"])
-        # Calm hedges are open-ended. The same hedges with uneasy delivery stay nervous.
+        # Calm hedges can read as thinking. The same hedges with uneasy delivery stay nervous.
         if name == "uneasy_hedge" and not acoustic.get("uneasy"):
-            family = "open_ended"
-        if name == "open_exploration" and acoustic.get("uneasy") and not classified["question"]:
-            family = "nervous"
+            family = "thinking"
         if family not in scores:
             continue
 
@@ -923,13 +1038,7 @@ def apply_lexical_cues(
         )
         agrees = _category_agrees(family, acoustic)
         base = min(LEXICAL_CAP, LEXICAL_BOOST_PER_HIT * max(1, len(hits)))
-        if family == "open_ended" and agrees:
-            # Open-ended is an interaction stance and often sits near baseline,
-            # so agreement is closeness, and the language can carry the score.
-            boost = max(base, 0.85) + min(0.45, 0.18 * len(hits))
-            if classified["question"]:
-                boost += 0.25
-        elif agrees:
+        if agrees:
             boost = base * (1.0 + min(distance, 0.45)) + LEXICAL_JOINT_BONUS
             if float(scores.get(family) or 0.0) >= 0.6:
                 boost += 0.22
@@ -937,9 +1046,9 @@ def apply_lexical_cues(
             boost = max(base, LEXICAL_STRONG_BOOST)
         else:
             boost = base * 0.35
-        if strong and family != "open_ended":
+        if strong:
             boost = max(boost, LEXICAL_STRONG_BOOST)
-        if not agrees and not strong and family != "open_ended":
+        if not agrees and not strong:
             # Keep a lone category from crossing the decision line by itself.
             room = max(0.0, 0.85 - float(scores.get(family) or 0.0))
             boost = min(boost, room)
@@ -1119,8 +1228,8 @@ def tempered_probabilities(
     """Softmax over family scores. Higher temperature flattens the lead."""
     temp = max(float(temperature), 0.2)
     weights = {name: max(0.0, float(scores.get(name) or 0.0)) for name in STATES}
-    # Normal competes as a mild anchor so a weak lead does not look certain.
-    weights["normal"] = max(weights.get("normal") or 0.0, 0.55)
+    # Neutral competes as a mild anchor so a weak lead does not look certain.
+    weights["neutral"] = max(weights.get("neutral") or 0.0, 0.55)
     peak = max(weights.values()) if weights else 0.0
     exps = {
         name: math.exp((value - peak) / temp) for name, value in weights.items()
@@ -1246,7 +1355,7 @@ def estimate_intensity(
 
     Wording strength and delivery extremes both count. A softened complaint
     stays low unless the delivery itself is extreme. Strong complaint wording
-    stays at least moderate even when the voice is quiet. On a normal take,
+    stays at least moderate even when the voice is quiet.     On a neutral take,
     mild agitation is reported as low intensity without changing the state.
     """
     r = _delta(features, baseline, "rate")
@@ -1287,8 +1396,19 @@ def estimate_intensity(
     if state == "sad":
         acoustic = drop
         notes.append("low-energy distance from baseline")
-    elif state == "normal":
+    elif state == "neutral":
         acoustic = agitation * 0.85
+    elif state == "thinking":
+        acoustic = drop * 0.7
+        notes.append("slower distance from baseline")
+    elif state == "suppressed":
+        held = min(
+            1.0,
+            min(max(-fluc_delta, 0.0) / 0.18, 1.0) * 0.55
+            + min(max(-stab_delta, 0.0) / 0.08, 1.0) * 0.45,
+        )
+        acoustic = held
+        notes.append("held movement from baseline")
     else:
         acoustic = rise
     if agitation >= 0.45:
@@ -1316,7 +1436,7 @@ def estimate_intensity(
     mild_words = bool(text) and (
         bool(_MILD_FRICTION_RE.search(text)) or bool(_SOFTENER_RE.search(text))
     )
-    if state == "normal" and (
+    if state == "neutral" and (
         agitation >= 0.22 or frustrated_score >= 0.45 or mild_words
     ):
         if level == "none":
@@ -1324,7 +1444,7 @@ def estimate_intensity(
             combined = max(combined, 0.22)
         if level == "low":
             note = "mild agitation"
-            notes.append("mild agitation while the state stays normal")
+            notes.append("mild agitation while the state stays neutral")
     aimed = directed_at_agent(transcript) and (
         state == "frustrated" or note == "mild agitation" or mild_words
     )
@@ -1352,7 +1472,7 @@ def _with_intensity(
         estimate_intensity(
             features,
             baseline,
-            state=str(result.get("state") or "normal"),
+            state=str(result.get("state") or "neutral"),
             transcript=transcript,
             scores=result.get("scores") if isinstance(result.get("scores"), dict) else {},
             bias=bias,
@@ -1390,22 +1510,30 @@ def apply_recent_feedback(
     seen: set[str] = set()
     for item in reversed(recent[-12:]):
         prior = item.get("features")
-        confirmed = canonicalize_state(str(item.get("confirmed_state") or ""))
-        if not isinstance(prior, dict) or confirmed not in STATES or confirmed in seen:
+        confirmed_states = normalize_states(
+            item.get("confirmed_states") or item.get("confirmed_state")
+        )
+        if not isinstance(prior, dict):
             continue
         if _feature_distance(features, prior) > 0.14:
             continue
-        seen.add(confirmed)
-        if confirmed == "normal":
-            for name in list(scores):
-                if name != "normal":
-                    scores[name] = max(0.0, float(scores.get(name) or 0.0) - 0.28)
-            cues.setdefault("normal", []).append("similar to a recently confirmed normal take")
-        elif confirmed in scores:
-            scores[confirmed] = float(scores.get(confirmed) or 0.0) + 0.32
-            cues.setdefault(confirmed, []).append(
-                f"similar to a recently confirmed {confirmed.replace('_', ' ')} take"
-            )
+        for confirmed in confirmed_states:
+            if confirmed not in STATES or confirmed in seen:
+                continue
+            seen.add(confirmed)
+            if confirmed == "neutral":
+                for name in list(scores):
+                    if name != "neutral":
+                        scores[name] = max(0.0, float(scores.get(name) or 0.0) - 0.28)
+                cues.setdefault("neutral", []).append(
+                    "similar to a recently confirmed neutral take"
+                )
+            elif confirmed in scores:
+                scores[confirmed] = float(scores.get(confirmed) or 0.0) + 0.32
+                cues.setdefault(confirmed, []).append(
+                    "similar to a recently confirmed "
+                    f"{display_state_label(confirmed).lower()} take"
+                )
 
 
 def classify_state(
@@ -1459,12 +1587,9 @@ def classify_state(
 
     distance = relative_distance_from_baseline(r, p, v)
     preview = classify_transcript_categories(transcript)
-    open_language = "open_exploration" in preview["matches"] or (
-        "uneasy_hedge" in preview["matches"]
-    )
 
-    # Near-baseline takes stay normal — calm / focused / confident live here.
-    # Open-ended language is an interaction stance and can show up near baseline.
+    # Near-baseline takes stay neutral — calm / focused / confident live here.
+    # A question or a hedge does not leave this band by itself.
     near_quiet = (
         abs(r) < 0.08
         and abs(p) < 0.08
@@ -1475,16 +1600,16 @@ def classify_state(
     )
     intent_family = clear_intent_family(transcript)
     word_family = indicated_word_family(transcript)
-    if near_quiet and not open_language and not intent_family and not word_family:
+    if near_quiet and not intent_family and not word_family:
         samples, base_conf = baseline_maturity(baseline)
         temp = scenario_temperature(
             scenario, baseline, margin=1.0, agreement=True
         )
         quiet_scores = {s: 0.0 for s in STATES}
-        quiet_scores["normal"] = 1.0
+        quiet_scores["neutral"] = 1.0
         probs = tempered_probabilities(quiet_scores, temp)
         quiet = {
-            "state": "normal",
+            "state": "neutral",
             "score": 0.0,
             "deviations": percent_deviations(features, baseline),
             "cues": ["within personal baseline band"],
@@ -1505,13 +1630,14 @@ def classify_state(
             "scores": quiet_scores,
             "scenario": scenario,
             "temperature": temp,
-            "confidence": round(float(probs.get("normal") or 0.0), 3),
+            "confidence": round(float(probs.get("neutral") or 0.0), 3),
             "baseline_samples": round(samples, 1),
             "baseline_confidence": round(base_conf, 3),
             "margin": 1.0,
             "held_for_confidence": False,
             "probabilities": {k: round(v, 3) for k, v in probs.items()},
-            "lead_state": "normal",
+            "lead_state": "neutral",
+            "states": ["neutral"],
         }
         return _with_intensity(quiet, features, baseline, transcript, intensity_bias)
 
@@ -1596,22 +1722,74 @@ def classify_state(
         pitch_stab < th["pitch_flat_max"] and stab_delta < -0.02
     )
 
-    # Low energy stays a cue. Tired wording is noted, and the take stays
-    # with the remaining families.
+    # Low energy stays a cue until a clear sad or withdrawn pattern appears.
     if r < th["rate_low"] and v < th["vol_low"] * 0.7:
-        cues["normal"].append("slowing rate with dropping volume")
+        cues["neutral"].append("slowing rate with dropping volume")
     elif r < th["rate_low"] and v <= 0:
-        cues["normal"].append("slowing rate")
+        cues["neutral"].append("slowing rate")
     elif v < th["vol_low"] and r <= 0:
-        cues["normal"].append("dropping volume")
+        cues["neutral"].append("dropping volume")
     if r < th["rate_low"] * 0.6 and flatter_than_base:
-        cues["normal"].append("slower and flatter")
+        cues["neutral"].append("slower and flatter")
     if flatter_than_base and (r < -0.04 or v < -0.06) and spike_delta <= 0.08:
-        cues["normal"].append("flat delivery with lower energy")
+        cues["neutral"].append("flat delivery with lower energy")
+
+    # Thinking: slower and steadier than this person's baseline.
+    # One cue stays light. A cluster can clear the decision line.
+    thinking_cues = 0
+    # A drop in loudness is low energy, not thinking. Thinking stays near this
+    # person's usual volume and slows down.
+    if (
+        not high_arousal
+        and v >= th["vol_low"]
+        and not (stab_delta > th["pitch_unstable"] * 0.55 or fluc_delta > th["vol_fluctuate"] * 0.7)
+    ):
+        if r < -0.06:
+            scores["thinking"] += 0.38
+            cues["thinking"].append("slower than baseline")
+            thinking_cues += 1
+        if r < th["rate_low"]:
+            scores["thinking"] += 0.42
+            cues["thinking"].append("clearly slower pace")
+            thinking_cues += 1
+        if flatter_than_base and stab_delta <= 0.0:
+            scores["thinking"] += 0.34
+            cues["thinking"].append("steadier pitch")
+            thinking_cues += 1
+        if abs(v) < 0.10 and fluc_delta <= 0.02 and spike_delta <= 0.08 and r < -0.03:
+            scores["thinking"] += 0.28
+            cues["thinking"].append("even volume while the pace slows")
+            thinking_cues += 1
+        if thinking_cues < 2:
+            scores["thinking"] = min(scores["thinking"], 0.72)
+
+    # Suppressed: less movement than baseline, loudness still near baseline.
+    suppressed_cues = 0
+    held_drop = v < th["vol_low"] and r < th["rate_low"]
+    if not high_arousal and not held_drop and fluc_delta <= 0.02:
+        if fluc_delta < -0.04:
+            scores["suppressed"] += 0.40
+            cues["suppressed"].append("less volume movement than baseline")
+            suppressed_cues += 1
+        if stab_delta < -0.015:
+            scores["suppressed"] += 0.38
+            cues["suppressed"].append("tighter pitch than baseline")
+            suppressed_cues += 1
+        if abs(v) < 0.10 and v > th["vol_low"]:
+            scores["suppressed"] += 0.28
+            cues["suppressed"].append("volume held near baseline")
+            suppressed_cues += 1
+        if spike_delta <= 0.05 and r < 0.06 and (fluc_delta < -0.03 or stab_delta < -0.01):
+            scores["suppressed"] += 0.18
+            cues["suppressed"].append("no spike while delivery is held")
+            suppressed_cues += 1
+        if suppressed_cues < 2:
+            scores["suppressed"] = min(scores["suppressed"], 0.72)
 
     # Happy family: brighter pitch + energy + livelier rate (excited / playful).
-    # Skip when delivery looks agitated so frustrated wins.
-    if not high_arousal:
+    # A fast take can still be happy. Spiky frustrated delivery is what holds happy back.
+    spiky_delivery = spike_delta > th["vol_spike"] * 0.55
+    if not spiky_delivery:
         if pitch_reliable and p > th["pitch_high"] * 0.55:
             scores["happy"] += 1.15
             cues["happy"].append("brighter / higher pitch")
@@ -1682,29 +1860,20 @@ def classify_state(
             scores["sad"] += 0.4
             cues["sad"].append("little recovery energy")
 
-    # Polarity gate: bright/agitation cues suppress sad; low cues suppress happy.
-    if (scores["happy"] >= 1.0 and (p > 0 or v > 0)) or high_arousal:
-        if scores["sad"]:
-            scores["sad"] *= 0.12
-            cues["sad"].append("suppressed — bright or agitated cues present")
-    if scores["sad"] >= 1.5 and p < 0 and v < 0:
+    # Happy and sad can both be present (Larsen, McGraw, Cacioppo, 2001).
+    # Happy and frustrated are not a documented exclusive pair, so a clear
+    # score on each stays. A weak opposite cue still yields to a clear lead.
+    if scores["happy"] >= th["strong_score"] and 0 < scores["sad"] < th["strong_score"]:
+        scores["sad"] *= 0.12
+        cues["sad"].append("weaker than a clear happy reading")
+    elif scores["sad"] >= th["strong_score"] and 0 < scores["happy"] < th["strong_score"]:
         scores["happy"] *= 0.15
-    if high_arousal and scores["frustrated"] >= 0.9:
-        scores["happy"] *= 0.35
-        cues["happy"].append("suppressed — agitated delivery")
+        cues["happy"].append("weaker than a clear sad reading")
 
     uneasy = (
         stab_delta > th["pitch_unstable"] * 0.55
         or fluc_delta > th["vol_fluctuate"] * 0.7
     )
-    # Calm open speech can sit near baseline. Give it a small relative-distance
-    # score so language plus a settled delivery can clear the decision line.
-    if distance < 0.18 and not uneasy and not high_arousal:
-        scores["open_ended"] += 0.28
-        cues["open_ended"].append("settled delivery near baseline")
-    if r < -0.03 and distance < 0.22 and not uneasy:
-        scores["open_ended"] += 0.12
-        cues["open_ended"].append("unhurried pace")
 
     lexical_acoustic = {
         "r": r,
@@ -1717,6 +1886,7 @@ def classify_state(
         "stab_delta": stab_delta,
         "fluc_delta": fluc_delta,
     }
+    acoustic_scores = {name: float(scores.get(name) or 0.0) for name in scores}
     if word_family:
         for name in list(scores):
             scores[name] = float(scores.get(name) or 0.0) * ACOUSTIC_WEIGHT_WHEN_WORDS
@@ -1739,18 +1909,18 @@ def classify_state(
     )
 
     ranked = sorted(
-        ((name, sc) for name, sc in scores.items() if name != "normal"),
+        ((name, sc) for name, sc in scores.items() if name != "neutral"),
         key=lambda item: item[1],
         reverse=True,
     )
-    best_name, best_score = ranked[0] if ranked else ("normal", 0.0)
+    best_name, best_score = ranked[0] if ranked else ("neutral", 0.0)
     if best_score < th["strong_score"]:
-        state = "normal"
+        state = "neutral"
         matched = ["no strong deviation from baseline"]
         score = best_score
     else:
         state = best_name
-        matched = [c for c in cues[best_name] if not c.startswith("suppressed")] or [
+        matched = [c for c in cues[best_name] if not c.startswith("suppressed —") and not c.startswith("held back")] or [
             f"score {best_score:.1f}"
         ]
         score = best_score
@@ -1758,7 +1928,7 @@ def classify_state(
         def _pick(name: str) -> None:
             nonlocal state, matched, score
             state = name
-            matched = [c for c in cues[name] if not c.startswith("suppressed")] or [
+            matched = [c for c in cues[name] if not c.startswith("suppressed —") and not c.startswith("held back")] or [
                 f"score {scores[name]:.1f}"
             ]
             score = scores[name]
@@ -1791,21 +1961,18 @@ def classify_state(
             and clear_soft
         ):
             _pick("sad")
-        # Open-ended loses to a clear emotional pattern already over the line.
-        if state == "open_ended":
+        # Thinking and suppressed lose to a clearer emotional pattern.
+        if state in ("thinking", "suppressed"):
             for rival in ("frustrated", "happy", "sad", "rushed", "nervous"):
-                if scores[rival] >= th["strong_score"] and scores[rival] >= scores["open_ended"] - 0.15:
+                if scores[rival] >= th["strong_score"] and scores[rival] >= scores[state] - 0.12:
                     if rival == "nervous" and not uneasy:
                         continue
                     _pick(rival)
                     break
-        if (
-            state == "nervous"
-            and scores["open_ended"] >= th["strong_score"]
-            and not uneasy
-            and scores["open_ended"] >= scores["nervous"] - 0.2
-        ):
-            _pick("open_ended")
+        if state == "thinking" and scores["sad"] >= th["strong_score"]:
+            _pick("sad")
+        if state == "suppressed" and scores["sad"] >= th["strong_score"]:
+            _pick("sad")
         # Clear intent wording outranks a quiet or low delivery.
         if intent_family in ("happy", "frustrated") and state != intent_family:
             if intent_family in scores:
@@ -1818,7 +1985,7 @@ def classify_state(
                     _pick(name)
                     break
             else:
-                state = "normal"
+                state = "neutral"
                 matched = ["no clear low-arousal pattern"]
                 score = 0.0
 
@@ -1826,7 +1993,9 @@ def classify_state(
         if state != word_family:
             state = word_family
             matched = [
-                c for c in cues[word_family] if not c.startswith("suppressed")
+                c
+                for c in cues[word_family]
+                if not c.startswith("suppressed —") and not c.startswith("held back")
             ] or ["words take precedence"]
             score = float(scores.get(word_family) or score)
         elif "words take precedence" not in matched:
@@ -1839,19 +2008,19 @@ def classify_state(
     if spoken and word_family != "sad":
         bare_positive = _positive_list_only(_token_list(transcript))
         if state == "sad" and not bare_positive:
-            state = "normal"
+            state = "neutral"
             matched = ["ordinary wording — delivery alone is not sad"]
             score = 0.0
 
     state = canonicalize_state(state)
     if state not in STATES:
-        state = "normal"
+        state = "neutral"
 
     ordered = sorted(scores.values(), reverse=True)
     lead = float(ordered[0]) if ordered else 0.0
     runner = float(ordered[1]) if len(ordered) > 1 else 0.0
     margin = max(0.0, lead - runner)
-    lead_name = max(scores, key=lambda name: scores[name]) if scores else "normal"
+    lead_name = max(scores, key=lambda name: scores[name]) if scores else "neutral"
     agreement = any(
         "agrees with relative movement" in cue for cue in cues.get(lead_name, [])
     )
@@ -1861,9 +2030,35 @@ def classify_state(
     )
     probs = tempered_probabilities(scores, temp)
     held = False
-    # Warm decisions need a clearer lead before leaving normal.
+    present = [
+        name
+        for name, value in sorted(scores.items(), key=lambda item: item[1], reverse=True)
+        if name != "neutral" and float(value) >= th["strong_score"]
+    ]
+    # Words can lead, but a family that was already clear in the delivery stays.
+    for name, value in sorted(acoustic_scores.items(), key=lambda item: item[1], reverse=True):
+        if name != "neutral" and value >= th["strong_score"] and name not in present:
+            present.append(name)
+    if word_family and word_family in STATES and word_family != "neutral" and word_family not in present:
+        present.insert(0, word_family)
+    if state != "neutral" and state not in present and float(scores.get(state) or 0.0) >= th["strong_score"]:
+        present.insert(0, state)
+    # Ordinary wording already dropped a delivery-only sad reading.
+    if state != "sad" and "sad" in present and word_family != "sad" and spoken and not _positive_list_only(_token_list(transcript)):
+        present = [name for name in present if name != "sad"]
+    if state == "neutral":
+        present = []
+
+    # Warm decisions need a clearer lead before leaving neutral.
+    # A close call between two clear families stays a mix. It is not held back.
     intent_holds = bool(word_family) and state == word_family
-    if state != "normal" and temp >= TEMPERATURE_HOLD_FROM and not intent_holds:
+    clear_mix = len(present) >= 2
+    if (
+        state != "neutral"
+        and temp >= TEMPERATURE_HOLD_FROM
+        and not intent_holds
+        and not clear_mix
+    ):
         need_score = th["strong_score"] * (0.72 + 0.28 * temp)
         need_margin = 0.18 * temp
         if (float(score) < need_score or margin < need_margin) and float(score) < (
@@ -1871,18 +2066,39 @@ def classify_state(
         ):
             held = True
             matched = [
-                f"held at normal — temperature {temp:.2f} needs a clearer lead",
+                f"held at neutral — temperature {temp:.2f} needs a clearer lead",
                 f"model lead was {state}",
             ]
-            state = "normal"
+            state = "neutral"
             score = float(score)
+            present = []
+
+    if state != "neutral" and state not in present:
+        present.insert(0, state)
+    if not present:
+        present = ["neutral"]
+        if state != "neutral" and not held:
+            state = "neutral"
+    elif state == "neutral" and not held:
+        state = present[0]
+    elif state in present:
+        present = [state, *[name for name in present if name != state]]
+    present = normalize_states(present)
+    if state not in present:
+        state = present[0]
 
     confidence = float(probs.get(state) or 0.0)
     if held:
         confidence = min(confidence, 0.55)
+    if len(present) > 1:
+        matched = [
+            "also present: " + display_states_label([name for name in present if name != state]),
+            *matched,
+        ]
 
     decided = {
         "state": state,
+        "states": present,
         "score": round(float(score), 2),
         "deviations": percent_deviations(features, baseline),
         "cues": matched,
@@ -1966,14 +2182,18 @@ def nudge_thresholds_from_label(
         for key in ("pitch_high", "vol_high", "rate_high"):
             updated[key] = round(updated[key] + step * 0.5, 4)
             notes.append(f"raised {key} after happy false positive on {expected}")
-    elif expected == "normal" and predicted != "normal":
+    elif expected == "neutral" and predicted != "neutral":
         for key in ("rate_high", "pitch_high", "vol_high", "vol_spike", "strong_score"):
             updated[key] = round(updated[key] + step * 0.5, 4)
             notes.append(f"raised {key} after false positive on {expected}")
-    elif expected == "open_ended" and predicted != "open_ended":
+    elif expected == "thinking" and predicted != "thinking":
+        if r < 0:
+            soften("rate_low", min(-0.08, updated["rate_low"] + step))
+        notes.append(f"promoted thinking-family sensitivity from labeled {expected}")
+    elif expected == "suppressed" and predicted != "suppressed":
         notes.append(
-            "logged open-ended mismatch; language stance stays the main cue, "
-            "scored against relative distance from baseline"
+            "logged suppressed mismatch; held pitch and volume are scored "
+            "against this person's baseline"
         )
     else:
         notes.append(

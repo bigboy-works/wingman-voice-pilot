@@ -410,6 +410,7 @@ def render_enrollment_wizard(
         )
 
         predicted = None
+        predicted_states: list[str] = []
         deviations = None
         cues = None
         score = None
@@ -441,6 +442,7 @@ def render_enrollment_wizard(
                 mic_id=features.get("mic_id"),
             )
             predicted = result["state"]
+            predicted_states = list(result.get("states") or [predicted])
             deviations = result["deviations"]
             cues = result.get("cues")
             score = result.get("score")
@@ -463,7 +465,11 @@ def render_enrollment_wizard(
                 f"enrollment recorded: phrase {step} "
                 f"(delivery={delivery}, style={style})"
             ],
-            extra={"delivery_label": delivery, "style_prelabeled": True},
+            extra={
+                "delivery_label": delivery,
+                "style_prelabeled": True,
+                "predicted_states": predicted_states,
+            },
         )
         enroll["takes"].append(
             {

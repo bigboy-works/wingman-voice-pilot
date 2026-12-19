@@ -36,6 +36,31 @@ def test_frustrated_keyword_not_sad() -> None:
     assert state != "sad"
 
 
+def test_frustrated_words_beat_rushed_delivery_without_a_spike() -> None:
+    """A fast take with no volume spike stays rushed until the speaker says they are frustrated."""
+    feats = {
+        "rate": 182.0,
+        "pitch": 180.0,
+        "volume": 0.105,
+        "pitch_stability": 0.10,
+        "volume_spike": BASELINE["volume_spike"],
+        "volume_fluctuation": 0.3,
+    }
+    baseline = {**BASELINE, "sample_count": 12.0}
+    neutral = classify_state(feats, baseline, TH, transcript="okay sure", scenario="test")
+    assert neutral["state"] == "rushed", (
+        f"expected rushed without the word, got {neutral['state']} {neutral['scores']}"
+    )
+    named = classify_state(
+        feats, baseline, TH, transcript="I'm frustrated", scenario="test"
+    )
+    assert named["state"] == "frustrated", (
+        f"expected frustrated, got {named['state']} {named['scores']}"
+    )
+    assert "spiky volume" not in named["cues"]
+    assert any("friction or complaint" in cue for cue in named["cues"]), named["cues"]
+
+
 def test_frustrated_keyword_beats_weak_low_cues() -> None:
     """Strong 'frustrated' token beats mild below-baseline dips (youth skew)."""
     feats = {
@@ -110,20 +135,22 @@ def test_families_include_open_ended() -> None:
     from state_classifier import DESIGN_STATES, STATES, canonicalize_state
 
     expected = (
-        "normal",
+        "neutral",
         "happy",
         "rushed",
         "frustrated",
         "nervous",
-        "open_ended",
+        "thinking",
+        "suppressed",
         "sad",
     )
     assert STATES == expected
     assert DESIGN_STATES == expected
     aliases = {
-        "calm": "normal",
-        "focused": "normal",
-        "confident": "normal",
+        "normal": "neutral",
+        "calm": "neutral",
+        "focused": "neutral",
+        "confident": "neutral",
         "excited": "happy",
         "playful": "happy",
         "hurried": "rushed",
@@ -131,11 +158,12 @@ def test_families_include_open_ended() -> None:
         "irritated": "frustrated",
         "stressed": "nervous",
         "anxious": "nervous",
-        "uncertain": "open_ended",
-        "hedging": "open_ended",
-        "resigned": "normal",
-        "flat": "normal",
-        "fatigued": "normal",
+        "uncertain": "thinking",
+        "hedging": "thinking",
+        "open_ended": "neutral",
+        "resigned": "neutral",
+        "flat": "neutral",
+        "fatigued": "neutral",
         "depressed": "sad",
     }
     for old, family in aliases.items():
@@ -384,7 +412,7 @@ def test_ordinary_speech_on_a_low_delivery_stays_normal() -> None:
         transcript="Okay so this is a test to see how I'm feeling",
         scenario="test",
     )
-    assert result["state"] == "normal", f"expected normal, got {result['state']} {result['scores']}"
+    assert result["state"] == "neutral", f"expected neutral, got {result['state']} {result['scores']}"
     assert result["state"] != "sad"
 
 
@@ -500,7 +528,7 @@ def test_positive_category_combines_with_bright_delivery() -> None:
 
 
 def test_open_ended_question_near_baseline() -> None:
-    """A settled question is open-ended, including uncertain wording."""
+    """A settled question stays neutral. Open-ended is no longer a family."""
     feats = {
         "rate": 138.0,
         "pitch": 182.0,
@@ -512,8 +540,9 @@ def test_open_ended_question_near_baseline() -> None:
     result = classify_state(
         feats, BASELINE, TH, transcript="What do you think we should try next?"
     )
-    assert result["state"] == "open_ended", f"expected open_ended, got {result['state']}"
-    assert any("open-ended exploration" in c for c in result["cues"])
+    assert result["state"] == "neutral", f"expected neutral, got {result['state']}"
+    assert result["states"] == ["neutral"]
+    assert "open_ended" not in result["scores"]
 
 
 def test_uneasy_hedge_stays_nervous() -> None:
@@ -669,7 +698,7 @@ def test_normal_can_show_mild_agitation() -> None:
     result = classify_state(
         feats, BASELINE, TH, transcript="Okay so this is a test to see how I'm feeling"
     )
-    assert result["state"] == "normal", (result["state"], result["scores"], result["cues"])
+    assert result["state"] == "neutral", (result["state"], result["scores"], result["cues"])
     assert result["intensity"] == "low", (
         result["intensity"],
         result["intensity_score"],
@@ -689,7 +718,7 @@ def test_settled_normal_stays_settled() -> None:
         "volume_fluctuation": 0.3,
     }
     result = classify_state(feats, BASELINE, TH, transcript="Hello there")
-    assert result["state"] == "normal", result["state"]
+    assert result["state"] == "neutral", result["state"]
     assert result["intensity"] == "none", (result["intensity"], result.get("agitation"))
     assert result["intensity_label"] == "settled"
 
@@ -706,7 +735,7 @@ def test_recent_confirmed_normal_nudges_a_similar_take() -> None:
         "volume_fluctuation": 0.34,
     }
     scores = {name: 0.0 for name in (
-        "normal", "happy", "rushed", "frustrated", "nervous", "open_ended", "sad"
+        "neutral", "happy", "rushed", "frustrated", "nervous", "thinking", "suppressed", "sad"
     )}
     scores["happy"] = 1.4
     cues: dict[str, list[str]] = {name: [] for name in scores}
@@ -714,18 +743,18 @@ def test_recent_confirmed_normal_nudges_a_similar_take() -> None:
         scores,
         cues,
         feats,
-        [{"confirmed_state": "normal", "features": dict(feats)}],
+        [{"confirmed_state": "neutral", "features": dict(feats)}],
         word_family=None,
     )
     assert scores["happy"] < 1.4
-    assert any("recently confirmed normal" in cue for cue in cues["normal"])
+    assert any("recently confirmed neutral" in cue for cue in cues["neutral"])
 
     untouched = dict(scores)
     apply_recent_feedback(
         scores,
         cues,
         feats,
-        [{"confirmed_state": "normal", "features": dict(feats)}],
+        [{"confirmed_state": "neutral", "features": dict(feats)}],
         word_family="happy",
     )
     assert scores == untouched
@@ -755,6 +784,52 @@ def test_confirmed_feedback_cools_temperature() -> None:
     )
 
 
+def test_mix_keeps_every_clear_state_and_uses_family_names() -> None:
+    from state_classifier import display_states_label, states_conflict
+
+    from state_classifier import family_was_heard, normalize_states
+
+    assert not states_conflict("happy", "frustrated")
+    assert not states_conflict("happy", "sad")
+    assert normalize_states(["happy", "frustrated"]) == ["happy", "frustrated"]
+    assert normalize_states(["neutral", "happy"]) == ["happy"]
+    assert display_states_label(["happy", "rushed"]) == "Happy and Rushed"
+    assert "exuberant" not in display_states_label(["happy", "rushed"]).lower()
+    assert family_was_heard("rushed", "happy", ["happy", "rushed"])
+    assert not family_was_heard(["happy", "rushed"], "happy", ["happy"])
+
+    rushed_happy = {
+        "rate": 185.0,
+        "pitch": 214.0,
+        "volume": 0.132,
+        "pitch_stability": 0.11,
+        "volume_spike": 1.32,
+        "volume_fluctuation": 0.28,
+    }
+    happy_mix = classify_state(
+        rushed_happy, BASELINE, TH, transcript="I'm so happy today"
+    )
+    assert "happy" in happy_mix["states"], happy_mix["states"]
+    assert "rushed" in happy_mix["states"], (happy_mix["states"], happy_mix["scores"])
+
+    rushed_frustrated = {
+        "rate": 186.0,
+        "pitch": 205.0,
+        "volume": 0.134,
+        "pitch_stability": 0.18,
+        "volume_spike": 1.9,
+        "volume_fluctuation": 0.36,
+    }
+    frustrated_mix = classify_state(
+        rushed_frustrated, BASELINE, TH, transcript="I'm frustrated"
+    )
+    assert "frustrated" in frustrated_mix["states"], frustrated_mix["states"]
+    assert "rushed" in frustrated_mix["states"], (
+        frustrated_mix["states"],
+        frustrated_mix["scores"],
+    )
+
+
 def test_intensity_correction_moves_the_personal_scale() -> None:
     from state_classifier import nudge_intensity_bias
 
@@ -767,6 +842,7 @@ def test_intensity_correction_moves_the_personal_scale() -> None:
 def main() -> None:
     tests = [
         test_frustrated_keyword_not_sad,
+        test_frustrated_words_beat_rushed_delivery_without_a_spike,
         test_frustrated_keyword_beats_weak_low_cues,
         test_true_sad_low_arousal_triad,
         test_mild_dip_not_sad,
@@ -798,6 +874,7 @@ def main() -> None:
         test_quiet_strong_complaint_stays_at_least_moderate,
         test_normal_can_show_mild_agitation,
         test_settled_normal_stays_settled,
+        test_mix_keeps_every_clear_state_and_uses_family_names,
         test_intensity_correction_moves_the_personal_scale,
         test_recent_confirmed_normal_nudges_a_similar_take,
         test_confirmed_feedback_cools_temperature,

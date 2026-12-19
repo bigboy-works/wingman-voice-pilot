@@ -41,6 +41,7 @@ from state_classifier import (
     SCENARIO_TEMPERATURE,
     STATES,
     detection_parameter_rows,
+    display_state_label,
 )
 
 DEFAULT_ADMIN_PASSWORD = "wingman"
@@ -351,7 +352,9 @@ def render_admin_view() -> None:
         if detail.open:
             for family in STATES:
                 rule = FAMILY_RULES[family]
-                st.markdown(f"**{family}** — folds: {', '.join(rule['folds'])}")
+                st.markdown(
+                    f"**{display_state_label(family)}** — folds: {', '.join(rule['folds'])}"
+                )
                 st.write(rule["keys_off"])
                 st.caption(rule["gates"])
 

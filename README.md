@@ -20,8 +20,8 @@ uv pip install --python .venv/bin/python -r requirements.txt
 4. **Record** — Big labeled **Start recording** → speak → big labeled **Stop recording** (or **Cancel**). No tiny mic/delete icons.  
 5. After **frustrated** or **rushed** takes only: **Did we hear that right?** (Yes / No / Skip). Neutral baseline lines never ask that.  
 6. After baseline: open **Enroll** or **Test** from the page navigation.  
-7. **Enroll** — tap one of the family pills (normal, happy, rushed, frustrated, nervous, open-ended, sad) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary).  
-8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. **Correct this take** lives here and offers the same families.  
+7. **Enroll** — tap one of the family pills (neutral, happy, rushed, frustrated, nervous, thinking, suppressed, sad or withdrawn) → Speak: cue → Start/Stop; take is **enrolled as that family** (model guess is secondary). A test take can show more than one family when each is clearly present.  
+8. **Test** — record a soundbite; see **model prediction** as primary, deltas, chart, words. A mix is shown with the family names, such as Happy and Rushed. **Correct this take** can keep more than one family.  
 9. While recording — metrics/badge/chart refresh from live mic snapshots (~1 Hz). Mean volume is judged against the current microphone’s baseline. A new mic asks for a normal take before volume counts fully.  
 10. **Switch profile** from the sidebar when the next person sits down.  
 11. **Re-enroll** from **Settings → Re-enroll baseline** (clears this profile’s baseline and restarts the wizard).

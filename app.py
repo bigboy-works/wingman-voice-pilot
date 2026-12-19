@@ -44,6 +44,10 @@ from state_classifier import (
     canonicalize_state,
     classify_state,
     default_thresholds,
+    display_state_label,
+    display_states_label,
+    normalize_states,
+    states_from_result,
     estimate_intensity,
     nudge_intensity_bias,
     nudge_thresholds_from_label,
@@ -69,7 +73,7 @@ ENROLL_PILL_COLS = 4
 # Plain-language notes for Enroll mode — what it sounds like / what to aim for.
 # Keep free of DSP jargon; shown with the Speak cue after a family is tapped.
 STATE_NOTES: dict[str, dict[str, str]] = {
-    "normal": {
+    "neutral": {
         "sounds_like": (
             "Your everyday speaking voice — clear, comfortable, nothing special. "
             "Calm, focused, or confident delivery belongs here too."
@@ -107,14 +111,23 @@ STATE_NOTES: dict[str, dict[str, str]] = {
         ),
         "aim_for": "Slight shake or uneven pace. Don’t force a stutter.",
     },
-    "open_ended": {
+    "thinking": {
         "sounds_like": (
-            "Thinking out loud — a question, a maybe, or an invitation to keep going. "
-            "Uncertain or hedging wording belongs here when the voice itself is settled."
+            "Working something out — slower, steadier, a little more settled than usual. "
+            "A question by itself is not thinking."
         ),
         "aim_for": (
-            "Ask or leave the next step open, at an easy pace. "
-            "Keep the voice steady. Uneasy, shaky delivery is nervous, not open-ended."
+            "Slow down a bit and keep the voice even. "
+            "Don't shake it up. Uneasy delivery is nervous, not thinking."
+        ),
+    },
+    "suppressed": {
+        "sounds_like": (
+            "Held back — the voice stays close to your usual loudness, but pitch and volume move less."
+        ),
+        "aim_for": (
+            "Keep the level near your everyday voice and flatten the bounce. "
+            "Don't drop into a sad, quiet collapse."
         ),
     },
     "sad": {
@@ -122,7 +135,7 @@ STATE_NOTES: dict[str, dict[str, str]] = {
             "Down and quiet — something hurt, or heavy and withdrawn."
         ),
         "aim_for": (
-            "Softer, lower, slower than normal. Gentle, not theatrical."
+            "Softer, lower, slower than your everyday voice. Gentle, not theatrical."
         ),
     },
 }
@@ -211,7 +224,19 @@ def init_state() -> None:
                         "state": canonicalize_state(
                             row.get("state")
                             or row.get("predicted_state")
-                            or "normal"
+                            or "neutral"
+                        ),
+                        "states": list(
+                            row.get("corrected_states")
+                            or row.get("predicted_states")
+                            or row.get("states")
+                            or [
+                                canonicalize_state(
+                                    row.get("state")
+                                    or row.get("predicted_state")
+                                    or "neutral"
+                                )
+                            ]
                         ),
                         "rate": feats.get("rate"),
                         "pitch": feats.get("pitch"),
@@ -383,7 +408,9 @@ def process_clip(
             "volume_pct": result["deviations"]["volume_pct"],
             # Enrolled label wins the take's displayed state; keep model guess too.
             "state": labeled or result["state"],
+            "states": [labeled] if labeled else list(result.get("states") or [result["state"]]),
             "predicted_state": result["state"],
+            "predicted_states": list(result.get("states") or [result["state"]]),
             "labeled": labeled,
             "rate": features["rate"],
             "pitch": features["pitch"],
@@ -436,7 +463,7 @@ def process_clip(
     notes: list[str] = []
     if (
         labeled
-        and canonicalize_state(labeled) == "normal"
+        and canonicalize_state(labeled) == "neutral"
         and st.session_state.baseline is not None
     ):
         learned = remember_mic_volume(st.session_state.baseline, features, mic_id, mic_label)
@@ -526,6 +553,7 @@ def _remember_current_feedback(
     confirmed_state: str,
     kind: str,
     intensity: str | None = None,
+    confirmed_states: list[str] | None = None,
 ) -> None:
     last = st.session_state.get("last_result") or {}
     result = last.get("result") or {}
@@ -534,7 +562,9 @@ def _remember_current_feedback(
             "take_id": last.get("take_id"),
             "kind": kind,
             "confirmed_state": confirmed_state,
+            "confirmed_states": confirmed_states or [confirmed_state],
             "predicted_state": result.get("state"),
+            "predicted_states": list(result.get("states") or [result.get("state")]),
             "lead_state": result.get("lead_state"),
             "held_for_confidence": result.get("held_for_confidence"),
             "held_lead": next(
@@ -557,11 +587,11 @@ def apply_confirmed_reading() -> None:
     if not last or not last.get("features") or st.session_state.baseline is None:
         return
     result = last.get("result") or {}
-    confirmed = canonicalize_state(str(result.get("state") or "normal"))
+    confirmed = canonicalize_state(str(result.get("state") or "neutral"))
     features = last["features"]
     notes: list[str] = ["confirmed reading used as calibration"]
 
-    if confirmed == "normal":
+    if confirmed == "neutral":
         blended = blend_baseline(st.session_state.baseline, features, weight=0.12)
         blended = remember_mic_volume(
             blended,
@@ -571,7 +601,7 @@ def apply_confirmed_reading() -> None:
             weight=0.12,
         )
         st.session_state.baseline = blended
-        notes.append("blended confirmed-normal take into personal baseline")
+        notes.append("blended confirmed-neutral take into personal baseline")
         held_lead = next(
             (
                 canonicalize_state(str(cue).replace("model lead was ", ""))
@@ -580,10 +610,10 @@ def apply_confirmed_reading() -> None:
             ),
             None,
         )
-        if result.get("held_for_confidence") and held_lead and held_lead != "normal":
+        if result.get("held_for_confidence") and held_lead and held_lead != "neutral":
             new_th, nudge_notes = nudge_thresholds_from_label(
                 st.session_state.thresholds,
-                expected="normal",
+                expected="neutral",
                 predicted=held_lead,
                 features=features,
                 baseline=baseline_for_mic(
@@ -595,7 +625,7 @@ def apply_confirmed_reading() -> None:
             )
             st.session_state.thresholds = new_th
             save_thresholds(new_th, bump=True)
-            notes.append(f"confirmed normal after the model held a {held_lead} lead")
+            notes.append(f"confirmed neutral after the model held a {held_lead} lead")
             notes.extend(nudge_notes)
     else:
         new_th, nudge_notes = nudge_thresholds_from_label(
@@ -614,14 +644,18 @@ def apply_confirmed_reading() -> None:
         notes.extend(nudge_notes)
 
     _note_feedback_sample()
-    _remember_current_feedback(confirmed_state=confirmed, kind="confirmed")
+    _remember_current_feedback(
+        confirmed_state=confirmed,
+        confirmed_states=states_from_result(result),
+        kind="confirmed",
+    )
     last["calibration_notes"] = notes
     last["feedback_calibrated"] = True
     st.session_state.last_result = last
 
 
-def apply_take_correction(corrected_state: str) -> None:
-    """Tester says the last take was actually `corrected_state`."""
+def apply_take_correction(corrected_state: str | list[str]) -> None:
+    """Tester says the last take was actually one state, or a mix of states."""
     last = st.session_state.get("last_result")
     if not last or not last.get("take_id") or not last.get("features"):
         return
@@ -632,8 +666,10 @@ def apply_take_correction(corrected_state: str) -> None:
     features = last["features"]
     notes: list[str] = []
     baseline_updated = False
+    corrected_states = normalize_states(corrected_state)
+    corrected_state = corrected_states[0]
 
-    if corrected_state == "normal":
+    if corrected_states == ["neutral"]:
         blended = blend_baseline(st.session_state.baseline, features)
         blended = remember_mic_volume(
             blended,
@@ -652,16 +688,16 @@ def apply_take_correction(corrected_state: str) -> None:
             },
         )
         baseline_updated = True
-        notes.append("blended corrected-normal take into personal baseline")
+        notes.append("blended corrected-neutral take into personal baseline")
         if features.get("mic_label"):
             notes.append(
                 f"learned volume baseline for {features.get('mic_label')}"
             )
-        # Soften false-positive sensitivity when we thought it wasn't normal.
-        if predicted and predicted != "normal":
+        # Soften false-positive sensitivity when we thought it wasn't neutral.
+        if predicted and canonicalize_state(str(predicted)) != "neutral":
             new_th, nudge_notes = nudge_thresholds_from_label(
                 st.session_state.thresholds,
-                expected="normal",
+                expected="neutral",
                 predicted=predicted,
                 features=features,
                 baseline=baseline_for_mic(
@@ -675,30 +711,36 @@ def apply_take_correction(corrected_state: str) -> None:
             save_thresholds(new_th, bump=True)
             notes.extend(nudge_notes)
     else:
-        new_th, nudge_notes = nudge_thresholds_from_label(
-            st.session_state.thresholds,
-            expected=corrected_state,
-            predicted=predicted or "normal",
-            features=features,
-            baseline=baseline_for_mic(
-                st.session_state.baseline,
-                features.get("mic_id"),
-                features.get("mic_label"),
-                take_volume=float(features.get("volume") or 0.0),
-            )[0],
-        )
-        st.session_state.thresholds = new_th
-        save_thresholds(new_th, bump=True)
-        notes.extend(nudge_notes)
+        heard = states_from_result(last.get("result") or {})
+        for expected in corrected_states:
+            if expected in heard:
+                continue
+            new_th, nudge_notes = nudge_thresholds_from_label(
+                st.session_state.thresholds,
+                expected=expected,
+                predicted=predicted or "neutral",
+                features=features,
+                baseline=baseline_for_mic(
+                    st.session_state.baseline,
+                    features.get("mic_id"),
+                    features.get("mic_label"),
+                    take_volume=float(features.get("volume") or 0.0),
+                )[0],
+            )
+            st.session_state.thresholds = new_th
+            save_thresholds(new_th, bump=True)
+            notes.extend(nudge_notes)
 
     update_take_correction(
         str(last["take_id"]),
         corrected_state=corrected_state,
+        corrected_states=corrected_states,
         notes=notes,
         baseline_updated=baseline_updated,
     )
     last["correction_applied"] = True
     last["corrected_state"] = corrected_state
+    last["corrected_states"] = corrected_states
     last["calibration_notes"] = notes
     result = dict(last.get("result") or {})
     if st.session_state.baseline is not None and last.get("features"):
@@ -739,7 +781,7 @@ def apply_intensity_feedback(*, confirmed: bool, corrected: str | None = None) -
         result = dict(result)
         result["intensity"] = corrected
         result["intensity_label"] = (
-            "mild agitation" if corrected == "low" and result.get("state") == "normal" else (
+            "mild agitation" if corrected == "low" and canonicalize_state(str(result.get("state") or "")) == "neutral" else (
                 "settled" if corrected == "none" else corrected
             )
         )
@@ -754,7 +796,7 @@ def apply_intensity_feedback(*, confirmed: bool, corrected: str | None = None) -
     result = last.get("result") or {}
     _remember_current_feedback(
         confirmed_state=canonicalize_state(
-            str(last.get("corrected_state") or result.get("state") or "normal")
+            str(last.get("corrected_state") or result.get("state") or "neutral")
         ),
         kind="intensity_confirmed" if confirmed else "intensity_corrected",
         intensity=corrected or predicted,
@@ -926,7 +968,7 @@ def render_live_monitor_fragment() -> None:
 
 
 def _render_new_mic_note() -> None:
-    """Ask for a normal sample when this microphone has no volume baseline yet."""
+    """Ask for a neutral sample when this microphone has no volume baseline yet."""
     last = st.session_state.get("last_result") or {}
     result = last.get("result") if isinstance(last, dict) else None
     preview = st.session_state.get("live_preview") or {}
@@ -941,7 +983,7 @@ def _render_new_mic_note() -> None:
         return
     label = source.get("mic_label") or "this microphone"
     st.info(
-        f"Record a normal take on {label} to finish its volume baseline.",
+        f"Record a neutral take on {label} to finish its volume baseline.",
         icon=":material/mic:",
     )
 
@@ -957,9 +999,7 @@ def _shown_transcript(last: dict[str, Any] | None) -> str:
 
 
 def _format_state_label(state: str) -> str:
-    if str(state) == "open_ended":
-        return "Open-ended"
-    return str(state).replace("_", " ").title()
+    return display_state_label(state)
 
 
 def render_enroll_state_pills() -> str | None:
@@ -1105,7 +1145,7 @@ def render_test_mode() -> None:
     if last and last.get("result") and not last.get("labeled"):
         predicted = canonicalize_state(str(last["result"].get("state", "?")))
         level = str((last["result"] or {}).get("intensity_label") or "")
-        heard = _format_state_label(str(predicted))
+        heard = display_states_label(states_from_result(last.get("result") or {}))
         if level:
             heard = f"{heard} · {level}"
         st.markdown(f"### Heard: {heard}")
@@ -1177,7 +1217,7 @@ def render_get_started() -> None:
     )
     st.caption(
         "Stay on the same microphone when you can. "
-        "A new microphone asks for one normal take before its volume counts fully."
+        "A new microphone asks for one neutral take before its volume counts fully."
     )
 
     if _needs_baseline():

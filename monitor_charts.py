@@ -9,7 +9,14 @@ import pandas as pd
 import streamlit as st
 
 from persistence import load_recent_feedback
-from state_classifier import STATE_COLORS, STATE_ICONS, canonicalize_state
+from state_classifier import (
+    STATE_COLORS,
+    STATE_ICONS,
+    canonicalize_state,
+    display_state_label,
+    display_states_label,
+    states_from_result,
+)
 from whisper_transcribe import (
     fullest_transcript,
     normalize_word_token,
@@ -38,10 +45,11 @@ def _state_band(state: str) -> str:
         "frustrated": "rgba(220, 38, 38, 0.12)",
         "rushed": "rgba(234, 88, 12, 0.10)",
         "nervous": "rgba(202, 138, 4, 0.10)",
-        "open_ended": "rgba(13, 148, 136, 0.10)",
+        "thinking": "rgba(37, 99, 235, 0.10)",
+        "suppressed": "rgba(100, 116, 139, 0.12)",
         "sad": "rgba(124, 58, 237, 0.08)",
         "happy": "rgba(250, 204, 21, 0.12)",
-        "normal": "rgba(13, 148, 136, 0.06)",
+        "neutral": "rgba(13, 148, 136, 0.06)",
         "warming_up": "rgba(148, 163, 184, 0.06)",
     }.get(canonicalize_state(state), "rgba(13, 148, 136, 0.06)")
 
@@ -446,7 +454,7 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
             f"Baseline confidence {float(result.get('baseline_confidence') or 0.0):.0%}. "
             f"Lead margin {float(result.get('margin') or 0.0):.2f}."
             + (
-                f" Held at normal; the lead was {str(result.get('lead_state') or '').replace('_', ' ')}."
+                f" Held at neutral; the lead was {display_state_label(str(result.get('lead_state') or ''))}."
                 if held
                 else " The lead was clear enough to commit."
             )
@@ -456,7 +464,7 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
         if scores:
             rows = [
                 {
-                    "family": name.replace("_", " "),
+                    "family": display_state_label(name),
                     "score": float(scores.get(name) or 0.0),
                     "share": float(probs.get(name) or 0.0),
                 }
@@ -498,7 +506,7 @@ def render_decision_debug(result: dict[str, Any] | None) -> None:
                     [
                         {
                             "words": row.get("words"),
-                            "indicates": str(row.get("indicates") or "").replace("_", " "),
+                            "indicates": display_state_label(str(row.get("indicates") or "")),
                             "category": row.get("category"),
                             "agrees": "yes" if row.get("agrees") else "no",
                         }
@@ -543,7 +551,7 @@ def render_take_history() -> None:
             st.caption("Recorded takes will show here.")
             return
         for point in reversed(history[-12:]):
-            state = str(point.get("state") or "normal").replace("_", " ")
+            state = display_states_label(point.get("states") or point.get("state") or "neutral")
             if point.get("intensity_label"):
                 state = f"{state} · {point.get('intensity_label')}"
             words = str(point.get("transcript") or "").strip()
@@ -561,10 +569,12 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
 
     enrolled_label: str | None = None
     model_state = "warming_up"
+    model_states: list[str] = ["neutral"]
     intensity_result: dict[str, Any] = {}
 
     if recording and preview:
         model_state = (preview.get("result") or {}).get("state", "warming_up")
+        model_states = states_from_result(preview.get("result") or {})
         score = (preview.get("result") or {}).get("score")
         cues = (preview.get("result") or {}).get("cues") or []
         deviations = (preview.get("result") or {}).get("deviations")
@@ -575,6 +585,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
         intensity_result = (preview.get("result") or {})
     else:
         model_state = (last or {}).get("result", {}).get("state", "warming_up")
+        model_states = states_from_result((last or {}).get("result") or {})
         score = (last or {}).get("result", {}).get("score")
         cues = (last or {}).get("result", {}).get("cues") or []
         deviations = (last or {}).get("result", {}).get("deviations") if last else None
@@ -630,10 +641,10 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
         with st.container(horizontal=True, vertical_alignment="center"):
             st.badge("Recording", icon=":material/fiber_manual_record:", color="red")
             if display_state and display_state != "warming_up":
-                st.badge(display_state.replace("_", " "), icon=icon, color=color)
+                st.badge(display_states_label(model_states), icon=icon, color=color)
     elif enrolled_label:
         st.badge(
-            f"Enrolled as: {enrolled_label.replace('_', ' ')}",
+            f"Enrolled as: {display_states_label(enrolled_label)}",
             icon=icon,
             color=color,
         )
@@ -643,7 +654,7 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
             st.markdown("**Voice monitor**")
             if enrolled_label:
                 st.badge(
-                    f"Enrolled as: {enrolled_label.replace('_', ' ')}",
+                    f"Enrolled as: {display_states_label(enrolled_label)}",
                     icon=icon,
                     color=color,
                 )
@@ -651,12 +662,12 @@ def render_monitor(*, live_preview: dict[str, Any] | None = None) -> None:
                     guess_color = STATE_COLORS.get(model_state, "gray")
                     guess_icon = STATE_ICONS.get(model_state, ":material/psychology:")
                     st.badge(
-                        f"Model would have said: {model_state.replace('_', ' ')}",
+                        f"Model would have said: {display_states_label(model_states)}",
                         icon=guess_icon,
                         color=guess_color,
                     )
             elif display_state and display_state != "warming_up":
-                st.badge(display_state.replace("_", " "), icon=icon, color=color)
+                st.badge(display_states_label(model_states), icon=icon, color=color)
             level = str(intensity_result.get("intensity_label") or "")
             if level and display_state != "warming_up":
                 level_color = {
